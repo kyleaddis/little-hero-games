@@ -22,7 +22,8 @@ const cvs = document.getElementById('c'), ctx = cvs.getContext('2d');
 let W = 0, H = 0, DPR = 1, S = 1, VW = 100;           // logical height is always 100 units
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth; H = window.innerHeight;
+  W = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+  H = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
   cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
   cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
   S = H / 100; VW = W / S;
@@ -1551,9 +1552,10 @@ function draw() {
 buildWorld(FIRE.levels[0]);
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame);   // schedule first so one bad frame never stops the game
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  update(dt); draw();
-  requestAnimationFrame(frame);
+  if (W !== window.innerWidth || H !== window.innerHeight) resize();
+  try { update(dt); draw(); } catch (e) { console.error(e); }
 }
 requestAnimationFrame(frame);
 </script>
