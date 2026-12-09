@@ -892,7 +892,7 @@ function buildLevel(th, li) {
   mesh(new THREE.PlaneGeometry(1000, 1000).rotateX(-Math.PI / 2), LV.ground, mid.x, 0, mid.z).castShadow = false;
   ribbon(-5.2, 5.2, .02, LV.edge); ribbon(-4, 4, .05, LV.road);
   if (LV.dash) for (let d = 3; d < LEN; d += 5) { const { p, t } = frameAt(d / LEN); bx(world, LV.dash, p.x, .07, p.z, .28, .02, 2.2, false).rotation.y = Math.atan2(t.x, t.z); }
-  STOPS.forEach(setPiece);
+  STOPS.forEach(setPiece); buildEvent();
   // boss arena: plaza, backdrop and a lookout where the last critter waits
   cy(world, LV.plaza, BC.x, .06, BC.z, 19, .1, false, new THREE.CylinderGeometry(1, 1, 1, 36));
   const back = BC.clone().addScaledVector(END.t, 18), K = LV.kind;
@@ -914,7 +914,7 @@ function buildLevel(th, li) {
     for (const sd of [-1, 1]) for (const row of [0, 1]) {
       if (Math.random() < (row ? .45 : .3)) continue;
       const pos = p.clone().addScaledVector(n, sd * (row ? rand(24, 36) : rand(11, 16))).addScaledVector(t, rand(-2, 2));
-      if (nearRoad(pos.x, pos.z, row ? 12 : 9.5) || STOPS.some(S => S.F.distanceTo(pos) < 19) || BC.distanceTo(pos) < 32) continue;
+      if (nearRoad(pos.x, pos.z, row ? 12 : 9.5) || STOPS.some(S => S.F.distanceTo(pos) < 19) || (EV && EV.F.distanceTo(pos) < 20) || BC.distanceTo(pos) < 32) continue;
       deco(pos, p, row);
     }
     if ((K === 'tower' || K === 'swamp') && d % 24 < 8) lamp(p.clone().addScaledVector(n, (d % 48 < 24 ? 1 : -1) * 5.8), K === 'swamp' ? 0xffb35c : 0xffe9a8);
@@ -1115,15 +1115,18 @@ function onScreen(p, c, lift = 1) {
 function openSpot(S, c, avoid = G.fires.map(f => f.pos)) {   // a visible spot in front of the scene, away from other targets
   const F = S ? S.F : BC, t = S ? S.t : END.n, n = S ? S.n.clone().multiplyScalar(S.side) : END.t.clone().negate();
   let best = null;
-  for (let i = 0; i < 40; i++) {
-    const p = F.clone().addScaledVector(t, rand(-6, 6)).addScaledVector(n, -rand(1, S ? 6 : 12));
+  for (let i = 0; i < 80; i++) {
+    if (i === 40 && best) break;
+    const front = S && i >= 40;   // second try: out in front of the cover, nearer the road
+    const p = F.clone().addScaledVector(t, rand(-6, 6)).addScaledVector(n, -(front ? rand(6.5, 8) : rand(1, S ? 6 : 12)));
     p.y = TH.place === 'air' ? rand(3.5, 7) : 0;
     if (S && nearRoad(p.x, p.z, 6.5)) continue;
     if (!onScreen(p, c)) continue;
-    if (S && (S.cover.some(cv => cv.pos.distanceTo(p) < 3.2) || blocked(S, p.clone().setY(p.y + (TH.place === 'air' ? 0 : 1)), c.position))) continue;
+    if (S && (S.cover.some(cv => cv.pos.distanceTo(p) < (front ? 2.4 : 3.2)) || blocked(S, p.clone().setY(p.y + (TH.place === 'air' ? 0 : 1)), c.position))) continue;
     best = p; if (avoid.every(q => q.distanceTo(p) > 3.5)) break;
   }
-  return best || F.clone().setY(TH.place === 'air' ? 5 : 0);
+  // never fall back to the middle of the scene: that's right behind the middle piece of cover
+  return best || (S ? F.clone().addScaledVector(n, -7.2) : F.clone()).setY(TH.place === 'air' ? 5 : 0);
 }
 // the head (or face) is the critical spot
 const hv = V(), hv2 = V();
@@ -1187,10 +1190,10 @@ function makeCoconut() {
   for (const [x, y] of [[-.15, .12], [.15, .12], [0, -.1]]) part(BALL, basicMat(0x3a2210), g, x, y, .5, [.08, .08, .05], 0);
   return g;
 }
-function throwShot(from) {
-  const g = TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeCoconut() : makeRock(pick(ROCK_VARIANTS), false);
+function throwShot(from, body) {
+  const g = body || (TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeCoconut() : makeRock(pick(ROCK_VARIANTS), false));
   g.position.copy(from);
-  G.shots.push({ g, shot: true, from: from.clone(), t: 0, T: 1.75, hp: .18, off: V(rand(-.7, .7), rand(-.45, .2), 0) });
+  G.shots.push({ g, shot: true, lava: !!body, sc: body ? 1 : 0, from: from.clone(), t: 0, T: 1.75, hp: .18, off: V(rand(-.7, .7), rand(-.45, .2), 0) });
   tone(260, .3, 'sine', .09, 620);
 }
 const HURT = { fire: ['rgba(255,90,31,.75)', ['#3b2f2f', '#4a3a36', '#5a4640']], dino: ['rgba(122,74,38,.7)', ['#6b4a2b', '#7a5532', '#5a3c22']], space: ['rgba(155,123,255,.75)', ['#8a7fa8', '#a596c8', '#6f6590']] };
@@ -1226,19 +1229,118 @@ function spawnWave() {
   G.queue = 2 + (G.stop >= 2 ? 1 : 0) + G.lvl; G.qcap = 2 + G.lvl; G.stopHurt = 0;
   G.stopT = 0; banner(`Stop ${G.stop + 1}`, S.pet ? `Save the ${TH.critWord}!` : `${TH.verb[0].toUpperCase() + TH.verb.slice(1)} them all!`); sndPop();
 }
-function makeItem(type) {
+function makeItem(type) {   // cartoon power-up bubble: glossy shell, ink rim, a happy icon inside
   const g = new THREE.Group(); scene.add(g);
-  mesh(SPH, BUBBLE, 0, 0, 0, g, false).scale.setScalar(1.15);
+  part(BALL, BUBBLE, g, 0, 0, 0, [1.15, 1.15, 1.15], .045, 0x3a7bd5);
+  part(BALL, basicMat(0xffffff), g, -.42, .5, .78, [.2, .13, .06], 0).rotation.z = .6;
+  part(BALL, basicMat(0xffffff), g, -.62, .22, .82, [.07, .07, .04], 0);
+  const icon = new THREE.Group(); g.add(icon);
   if (type === 'super') {
-    const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .3 : .7; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, -Math.sin(a) * r); }
-    mesh(new THREE.ExtrudeGeometry(s, { depth: .2, bevelEnabled: false }).center(), basicMat(0xffd23f), 0, 0, 0, g, false);
+    const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .3 : .68; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, -Math.sin(a) * r); }
+    const geo = new THREE.ExtrudeGeometry(s, { depth: .14, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelSegments: 2 }).center();
+    part(geo, toon(0xffd23f), icon, 0, 0, 0, [1, 1, 1], .03);
+    for (const sx of [-1, 1]) glossyEye(icon, sx * .14, .06, .14, .08, 0x5a3a00);
+    smile(icon, -.1, .16, .05, 0x5a3a00);
   } else if (type === 'rain') {
-    [-.3, 0, .3].forEach((x, i) => sp(g, basicMat(0xffffff), x, .15 + (i === 1 ? .1 : 0), 0, i === 1 ? .38 : .28));
-    [-.25, 0, .25].forEach(x => sp(g, basicMat(C(TH.proj.cols[0]).getHex()), x, -.35, 0, .08));
-  } else if (TH.id === 'fire') { sp(g, basicMat(0x3fa9ff), 0, .05, 0, .5, .58, .5); cn(g, basicMat(0x2f7fd0), 0, -.55, 0, .1, .15); }
-  else if (TH.id === 'dino') { sp(g, basicMat(0x2e7d32), 0, 0, 0, .6, .5, .5); for (const x of [-.3, 0, .3]) sp(g, basicMat(0x8bc34a), x, 0, .02, .07, .48, .5); }
-  else { sp(g, basicMat(0xff7af6), 0, 0, 0, .45); const r = mesh(TORUS, basicMat(0xfff275), 0, 0, 0, g, false); r.scale.setScalar(.7); r.rotation.x = 1.2; }
+    puffCloud(icon, .25, toon(0xffffff), .02, INK); icon.position.y = .15;
+    for (const x of [-.25, 0, .25]) part(BALL, toon(C(TH.proj.cols[0]).getHex()), g, x, -.45 + Math.abs(x) * .3, 0, [.08, .12, .08], .02);
+  } else if (TH.id === 'fire') {   // water balloon
+    part(BALL, toon(0x3fa9ff), icon, 0, .05, 0, [.5, .58, .5], .03);
+    part(NCONE, toon(0x2f7fd0), icon, 0, -.58, 0, [.1, .14, .1], .02).rotation.x = Math.PI;
+    part(BALL, basicMat(0xd6efff), icon, -.18, .3, .4, [.09, .14, .05], 0);
+  } else if (TH.id === 'dino') {   // watermelon
+    part(BALL, toon(0x2e7d32), icon, 0, 0, 0, [.6, .5, .5], .03);
+    for (const x of [-.3, 0, .3]) part(BALL, toon(0x8bc34a), icon, x, 0, 0, [.07, .48, .5], 0);
+  } else {   // tiny planet
+    part(BALL, toon(0xff7af6), icon, 0, 0, 0, [.45, .45, .45], .03);
+    const r = part(RING, toon(0xfff275), icon, 0, 0, 0, [.7, .7, .7], .02); r.rotation.x = 1.2;
+  }
   return g;
+}
+
+// ===== Mid-level event: a big hazard lobs blobs at you until you cool it down =====
+const EVENTS = {
+  fire: { name: 'Bonfire', title: 'Bonfire blaze!', sub: 'Put out the giant bonfire!', done: 'Bonfire out!', blob: 0xff8a1c },
+  dino: { name: 'Volcano', title: 'Volcano erupting!', sub: 'Cool the lava!', done: 'Volcano cooled!', blob: 0xff6a1a },
+  space: { name: 'Geyser', title: 'Plasma geyser!', sub: 'Plug the space geyser!', done: 'Geyser plugged!', blob: 0xc77dff },
+};
+let EV = null;
+function lavaBlob(col) {
+  const g = new THREE.Group(); scene.add(g);
+  part(BALL, basicMat(col), g, 0, 0, 0, [.55, .5, .55], .04, darker(col, .45));
+  for (const [x, y] of [[.3, .25], [-.32, -.1], [.1, -.35]]) part(BALL, toon(darker(col, .55)), g, x, y, .38, [.13, .1, .06], 0);
+  for (const sx of [-1, 1]) glossyEye(g, sx * .17, .12, .42, .11, darker(col, .3));
+  halo(g, col, 2.6, 0);
+  return g;
+}
+function buildEvent() {   // the hazard sits beside the road halfway through the level, asleep until you arrive
+  EV = null;
+  if (STOPS.length < 3) return;
+  const i = Math.floor((STOPS.length - 1) / 2), u = (STOPS[i].u + STOPS[i + 1].u) / 2, f = frameAt(u), side = -STOPS[i].side;
+  const F = f.p.clone().addScaledVector(f.n, side * 23).addScaledVector(f.t, 7), g = grp(F.x, F.z), cfg = EVENTS[TH.id];
+  const E = { cfg, u, after: i, F, g, t: 0, hit: 0, spitT: 2, hp: 1, max: 1, done: false, item: false, r: 3.2 };
+  if (TH.id === 'dino') {
+    const pts = [[7.2, 0], [6.4, 1], [4.8, 2.8], [3.4, 4.6], [2.5, 5.8], [2.1, 6.15], [1.7, 5.75], [.01, 5.65]].map(([x, y]) => new THREE.Vector2(x, y));
+    part(new THREE.LatheGeometry(pts, 32), toon(0x8a5a3c), g, 0, 0, 0, [1, 1, 1], 0);
+    E.lava = part(new THREE.CircleGeometry(1.8, 24).rotateX(-Math.PI / 2), ownBasic(0xff7a1a), g, 0, 5.78, 0, [1, 1, 1], 0);
+    E.drips = [0, 1.7, 3.6, 5].map(a => part(BALL, ownBasic(0xff8a1c), g, Math.sin(a) * 2.75, 4.9, Math.cos(a) * 2.75, [.32, .85, .32], 0));
+    E.glow = halo(g, 0xff7a1a, 6, 6.2); g.scale.setScalar(1.35); E.top = F.clone().setY(8.4); E.c = F.clone().setY(7); E.r = 4;
+  } else if (TH.id === 'fire') {
+    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU; part(BALL, toon(0x9a9a9a), g, Math.cos(a) * 2.6, .3, Math.sin(a) * 2.6, [.62, .45, .55], 0); }
+    E.logs = [0, 1, 2, 3].map(k => { const l = part(CYL, toon(0x7b4b2a), g, 0, .5 + k * .08, 0, [.32, 4, .32], 0); l.rotation.set(0, k * Math.PI / 4, Math.PI / 2); return l; });
+    E.flame = makeFlame(true, FLAME_VARIANTS[0]); g.add(E.flame); E.flame.position.set(0, .7, 0);
+    g.scale.setScalar(1.25); E.top = F.clone().setY(6.2); E.c = F.clone().setY(4.8); E.r = 3.6;
+  } else {
+    part(ROCK_GEOS[0], toon(pick(LV.hill)), g, 0, .6, 0, [5, 2.3, 5], 0);
+    part(CYL, toon(0x5a5470), g, 0, 2.7, 0, [1.8, .6, 1.8], 0);
+    E.lava = part(BALL, ownBasic(0xc77dff), g, 0, 3.1, 0, [1.4, .85, 1.4], 0);
+    E.glow = halo(g, 0xc77dff, 8, 3.5);
+    for (let k = 0; k < 3; k++) { const a = k / 3 * TAU + .5; crystal(F.x + Math.cos(a) * 5.5, F.z + Math.sin(a) * 5.5, rand(.7, 1)); }
+    g.scale.setScalar(1.3); E.top = F.clone().setY(4.7); E.c = F.clone().setY(3.9); E.r = 3.6;
+  }
+  E.look = E.c.clone().setY(Math.max(LV.lookY, E.c.y - 1));
+  EV = E;
+}
+function startEvent() {
+  const E = EV; G.mode = 'event'; E.t = 0; E.spitT = 1.6; E.hp = E.max = 7 + G.lvl * 2.5; G.stopHurt = 0; G.stopT = 0;
+  banner(E.cfg.title, E.cfg.sub, 1.8); G.shake = .6; TH.snd.boss(); noise(.8, .3, 'lowpass', 300);
+  $('bossname').textContent = E.cfg.name; $('bossbar').hidden = false;
+}
+function eventStep(dt) {
+  const E = EV; E.t += dt; G.stopT += dt;
+  if (G.rainT > 0) { E.hp -= dt * .7; E.hit = .1; }
+  E.spitT -= dt;
+  if (E.spitT <= 0 && E.t > 1.5 && G.dizzy <= 0 && G.shots.length < 2 + (G.lvl ? 1 : 0)) {
+    E.spitT = rand(1.3, 2) - G.lvl * .2;
+    throwShot(E.top, TH.id === 'fire' ? null : lavaBlob(E.cfg.blob));
+    for (let k = 0; k < 14; k++) sparks.add(E.top, V(rand(-3, 3), rand(5, 10), rand(-3, 3)), rand(.5, 1), C(pick([E.cfg.blob, 0xffd23f, 0xffffff])), 9, .3);
+    G.shake = Math.max(G.shake, .2); noise(.35, .18, 'lowpass', 400);
+  }
+  if (!E.item && E.t > 5 && !G.items.length) { E.item = true; spawnItem('super', cam.position.clone().lerp(E.c, .45).setY(5.2)); }
+  $('bosshp').style.width = Math.max(0, E.hp / E.max * 100) + '%';
+  if (E.hp <= 0) finishEvent();
+}
+function finishEvent() {
+  const E = EV, perfect = !G.stopHurt ? 500 : 0; E.done = true;
+  addScore(1000 + perfect, E.c, 'pet'); banner(E.cfg.done, perfect ? 'Perfect! +500' : 'Great job!', 1.8);
+  steam(E.c, 50, 3); sparkle(E.c, 50, 10); TH.snd.done(); sndFanfare();
+  G.shots.forEach(s => { sparkle(s.g.position, 6); removeObj(s); }); G.shots = [];
+  G.items.forEach(removeObj); G.items = [];
+  const cool = toon(0x6b6b6b);
+  if (E.lava) { E.lava.material = cool; E.lava.scale.y = Math.min(E.lava.scale.y, 1); }
+  if (E.drips) E.drips.forEach(d => d.material = cool);
+  if (E.glow) E.g.remove(E.glow);
+  if (E.flame) { E.g.remove(E.flame); disposeTree(E.flame); E.flame = null; E.logs.forEach(l => l.material = toon(0x3a3330)); }
+  $('bossbar').hidden = true;
+  G.holdF = E.look.clone(); G.mode = 'drive'; G.wait = 2.4; G.hornT = 1.6;
+}
+function eventAnim(dt) {   // idle bubbling before and during the event
+  const E = EV; if (!E || E.done) return;
+  E.hit = Math.max(0, E.hit - dt); const k = G.mode === 'event' ? clamp(E.hp / E.max, 0, 1) : 1;
+  if (E.flame) { animFlame(E.flame, G.t, E.hit, 2.6 * (.4 + .6 * k)); E.flame.rotation.y = yawTo(E.g); E.c.y = 1.25 * (.7 + 1.2 * 2.6 * (.4 + .6 * k)); }
+  if (E.lava) { const p = 1 + Math.sin(G.t * 5) * .06; E.lava.scale.set(p, TH.id === 'space' ? p * (.5 + .5 * k) : 1, p); E.lava.material.color.setHex(E.hit > 0 ? 0xffd0a0 : E.cfg.blob); }
+  if (E.drips) E.drips.forEach((d, i) => d.scale.y = .85 * (.3 + .7 * k) + Math.sin(G.t * 3 + i) * .05);
+  if (Math.random() < dt * 8) sparks.add(E.top, V(rand(-1, 1), rand(2, 4), rand(-1, 1)), rand(.4, .8), C(pick([E.cfg.blob, 0xffd23f])), 3, .5);
 }
 function spawnItem(type, pos) { const it = { g: makeItem(type), type, base: pos.clone(), t: 0 }; it.g.position.copy(pos); G.items.push(it); tone(1200, .2, 'sine', .08, 1600); }
 function spawnBoss() {
@@ -1361,6 +1463,7 @@ function aimAt(full) {
   if (G.boss && G.boss.enter > .6) { const [c, r] = targetCenter(G.boss, true); test(G.boss, c, r + sup); }
   for (const e of G.embers) test(e, e.g.position, 1.3 + sup);
   for (const it of G.items) test(it, it.g.position, 1.5);
+  if (G.mode === 'event' && EV.hp > 0) test(EV, EV.c, EV.r + sup);
   if (best && best.hp !== undefined && !best.shot && (best === G.boss || G.fires.includes(best))) {   // head shot?
     const [h, r] = headOf(best, best === G.boss); tmp.copy(h).sub(o); const tp = tmp.dot(d);
     if (tp > 0 && tmp.lengthSq() - tp * tp < r * r) aimCrit = true;
@@ -1389,12 +1492,14 @@ function update(dt) {
   let want;
   if (mode === 'fight') want = STOPS[G.stop].F.clone().setY(LV.lookY);
   else if (mode === 'drive' && G.holdF && G.scene === 'play') want = G.holdF;   // linger on the stop you just cleared
+  else if (mode === 'event') want = EV.look;
   else if (mode === 'boss' || mode === 'clear') want = bossLook;
   else {
     want = frameAt(G.u + 14 / LEN).p.setY(2.4);
     if (G.scene === 'play') {   // swing toward the next scene as the vehicle brakes
-      const tu = G.stop < STOPS.length ? STOPS[G.stop].u : BOSS_U, rem = (tu - G.u) * LEN;
-      if (rem < 12) want.lerp(G.stop < STOPS.length ? STOPS[G.stop].F.clone().setY(LV.lookY) : bossLook, 1 - rem / 12);
+      const evNext = EV && !EV.done && G.stop === EV.after + 1;
+      const tu = evNext ? EV.u : G.stop < STOPS.length ? STOPS[G.stop].u : BOSS_U, rem = (tu - G.u) * LEN;
+      if (rem < 12) want.lerp(evNext ? EV.look : G.stop < STOPS.length ? STOPS[G.stop].F.clone().setY(LV.lookY) : bossLook, 1 - rem / 12);
     }
   }
   G.look.lerp(want, 1 - Math.exp(-dt * 3.2));
@@ -1425,9 +1530,10 @@ function play(dt) {
     if (G.wait > 0) G.wait -= dt;
     else if (G.holdF) G.holdF = null;
     else {
-      const tu = G.stop < STOPS.length ? STOPS[G.stop].u : BOSS_U, rem = (tu - G.u) * LEN;
+      const evNext = EV && !EV.done && G.stop === EV.after + 1;
+      const tu = evNext ? EV.u : G.stop < STOPS.length ? STOPS[G.stop].u : BOSS_U, rem = (tu - G.u) * LEN;
       G.u += Math.min(16, rem * 1.8 + 3) * dt / LEN;
-      if (rem < .05) { G.u = tu; if (G.stop < STOPS.length) { G.mode = 'fight'; spawnWave(); } else { G.mode = 'boss'; spawnBoss(); } }
+      if (rem < .05) { G.u = tu; if (evNext) startEvent(); else if (G.stop < STOPS.length) { G.mode = 'fight'; spawnWave(); } else { G.mode = 'boss'; spawnBoss(); } }
     }
   } else if (G.mode === 'fight') {
     G.stopT += dt;
@@ -1439,7 +1545,9 @@ function play(dt) {
       G.items.forEach(removeObj); G.items = [];
       G.holdF = STOPS[G.stop].F.clone().setY(LV.lookY); G.mode = 'drive'; G.stop++; G.wait = 2.4; G.hornT = 1.6;
     }
-  } else if (G.mode === 'clear') { G.clearT += dt; if (G.clearT > 3.5 && !G.pets.length) return levelDone(); }
+  } else if (G.mode === 'event') eventStep(dt);
+  else if (G.mode === 'clear') { G.clearT += dt; if (G.clearT > 3.5 && !G.pets.length) return levelDone(); }
+  eventAnim(dt);
 
   // --- timers, ammo tank ---
   G.comboT -= dt; if (G.comboT <= 0) G.combo = 0;
@@ -1469,7 +1577,7 @@ function play(dt) {
       target.hp -= dt * power;
       if (target.hp <= 0 && !target.dead) {
         const q = target.g.position; sparkle(q, 14, 5); burst(q, 8, 4, TH.id === 'dino' ? 0x7a4a26 : TH.id === 'fire' ? 0xbfeaff : 0x9e9ea8);
-        addScore(100, q, 'small'); pop3(q.clone().setY(q.y + .6), 'Blocked!', 'small', .8); sndPop(); removeObj(target); target.dead = true;
+        if (target.lava) { burst(q, 10, 4, 0x6b6b6b); steam(q, 6, .5); } addScore(100, q, 'small'); pop3(q.clone().setY(q.y + .6), target.lava ? 'Cooled!' : 'Blocked!', 'small', .8); sndPop(); removeObj(target); target.dead = true;
       }
     } else if (target && target.hp !== undefined && !target.dead) {
       target.hp -= dt * power * (aimCrit ? 2.5 : 1); target.hit = .15;
@@ -1492,7 +1600,7 @@ function play(dt) {
   // --- rain power-up ---
   rainCloud.visible = G.rainT > 0;
   if (G.rainT > 0) {
-    const c = (G.mode === 'fight' ? STOPS[G.stop].F : G.mode === 'drive' ? G.look.clone().setY(0) : BC).clone(); rainCloud.position.copy(c).setY(12.5 + Math.sin(G.t * 2) * .3); rainCloud.rotation.y = yawTo(rainCloud);
+    const c = (G.mode === 'fight' ? STOPS[G.stop].F : G.mode === 'event' ? EV.F : G.mode === 'drive' ? G.look.clone().setY(0) : BC).clone(); rainCloud.position.copy(c).setY(12.5 + Math.sin(G.t * 2) * .3); rainCloud.rotation.y = yawTo(rainCloud);
     for (let i = 0; i < 5; i++) water.add(c.clone().add(V(rand(-9, 9), 12, rand(-9, 9))), V(0, -24, 0), 1, pick(projCols), TH.proj.g ? 4 : 0, 0, splash);
     G.fires.forEach(f => { if (f.g.visible) { f.hp -= dt * .9; f.hit = .1; } });
     if (G.boss && G.boss.enter >= 1) G.boss.hp -= dt * .7;
@@ -1515,8 +1623,8 @@ function play(dt) {
         f.wind = .75; G.throwT = 1.7 - G.lvl * .3; const [h] = headOf(f); pop3(h.clone().setY(h.y + 1), '!', 'warn', .75); tone(380, .6, 'sawtooth', .035, 900);
       } else f.atk = rand(.5, 1.5);
     }
-    // safety net: a target stuck off screen (e.g. after a resize) hops back into view
-    if ((G.mode === 'fight' || G.mode === 'boss') && settled && !f.pet && !f.cv && !onScreen(f.g.position, cam, TH.target === 'rock' ? 0 : 1)) {
+    // safety net: a target stuck off screen (e.g. after a resize) or hidden behind cover hops back into view
+    if ((G.mode === 'fight' || G.mode === 'boss') && settled && !f.pet && !f.cv && (!onScreen(f.g.position, cam, TH.target === 'rock' ? 0 : 1) || (G.mode === 'fight' && blocked(STOPS[G.stop], targetCenter(f)[0], cam.position)))) {
       if ((f.offT = (f.offT || 0) + dt) > 1.2) {
         const p = openSpot(G.mode === 'fight' ? STOPS[G.stop] : null, settleView(G.mode === 'fight' ? STOPS[G.stop] : null));
         f.pos.copy(p); f.g.position.copy(p); f.pop = 0; f.offT = 0; sparkle(p.clone().setY(p.y + 1), 10, 3); sndPop();
@@ -1591,8 +1699,8 @@ function play(dt) {
     if (sh.dead) continue;
     sh.t += dt; const k = Math.min(1, sh.t / sh.T), to = cam.localToWorld(V(sh.off.x, sh.off.y, -1.5));
     sh.g.position.lerpVectors(sh.from, to, k); sh.g.position.y += Math.sin(k * Math.PI) * 2.4;
-    if (TH.target === 'flame') animFlame(sh.g, G.t * 1.5, 0, .4);
-    else { sh.g.scale.setScalar(TH.target === 'rock' ? .5 : .75); sh.g.rotation.x += dt * 7; sh.g.rotation.z += dt * 4; }
+    if (TH.target === 'flame' && !sh.lava) animFlame(sh.g, G.t * 1.5, 0, .4);
+    else { sh.g.scale.setScalar(sh.sc || (TH.target === 'rock' ? .5 : .75)); sh.g.rotation.x += dt * 7; sh.g.rotation.z += dt * 4; }
     if (Math.random() < .7) (TH.id === 'dino' ? bits : sparks).add(sh.g.position, rv(.5), .4, TH.id === 'fire' ? C(pick(['#ff9a1f', '#ffd23f'])) : TH.id === 'dino' ? C('#8a5a35') : C(pick(['#b48cff', '#ff7af6'])), 0, .4);
     if (k >= 1) { sh.dead = true; removeObj(sh); hurt(); }
   }
