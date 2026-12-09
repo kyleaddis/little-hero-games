@@ -223,12 +223,13 @@ const DOT = new THREE.CanvasTexture(dotC);
 
 // ===== Materials, shared geometry, mesh helpers =====
 const keep = g => (g.userData.keep = true, g);
-const SPH = keep(new THREE.SphereGeometry(1, 14, 10)), CONE = keep(new THREE.ConeGeometry(1, 1, 8)), CYL = keep(new THREE.CylinderGeometry(1, 1, 1, 8));
-const CYL6 = keep(new THREE.CylinderGeometry(1, 1, 1, 6)), BOX = keep(new THREE.BoxGeometry(1, 1, 1)), ICO = keep(new THREE.IcosahedronGeometry(1, 0));
-const ICO1 = keep(new THREE.IcosahedronGeometry(1, 1)), DODE = keep(new THREE.DodecahedronGeometry(1, 0)), OCT = keep(new THREE.OctahedronGeometry(1, 0));
-const HEMI = keep(new THREE.SphereGeometry(1, 14, 8, 0, TAU, 0, Math.PI / 2)), TORUS = keep(new THREE.TorusGeometry(1, .16, 6, 20));
+const SPH = keep(new THREE.SphereGeometry(1, 20, 14)), CONE = keep(new THREE.ConeGeometry(1, 1, 16)), CYL = keep(new THREE.CylinderGeometry(1, 1, 1, 16));
+const CYL6 = keep(new THREE.CylinderGeometry(1, 1, 1, 6)), BOX = keep(new THREE.BoxGeometry(1, 1, 1)), ICO = keep(new THREE.SphereGeometry(1, 18, 12));
+const ICO1 = keep(new THREE.SphereGeometry(1, 24, 12));
+let DODE = keep(new THREE.DodecahedronGeometry(1, 0)); const OCT = keep(new THREE.OctahedronGeometry(1, 0));
+const HEMI = keep(new THREE.SphereGeometry(1, 24, 10, 0, TAU, 0, Math.PI / 2)), TORUS = keep(new THREE.TorusGeometry(1, .16, 6, 20));
 const ROOF = keep(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4));
-const ROCKGEO = keep((() => {
+let ROCKGEO = keep((() => {
   const g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position, v = V();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
@@ -238,9 +239,10 @@ const ROCKGEO = keep((() => {
   g.computeVertexNormals(); return g;
 })());
 const FLAME = keep(new THREE.LatheGeometry([[0, 0], [.55, .05], [.9, .3], [1, .65], [.88, 1.05], [.6, 1.5], [.3, 1.95], [.08, 2.3], [0, 2.4]].map(([x, y]) => new THREE.Vector2(x, y)), 14));
-const mats = {}, mat = c => mats[c] || (mats[c] = new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+const GRAD = (() => { const t = new THREE.DataTexture(new Uint8Array([92, 92, 92, 255, 165, 165, 165, 255, 228, 228, 228, 255]), 3, 1); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+const mats = {}, mat = c => mats[c] || (mats[c] = new THREE.MeshToonMaterial({ color: c, gradientMap: GRAD }));
 const bmats = {}, basicMat = c => bmats[c] || (bmats[c] = new THREE.MeshBasicMaterial({ color: c }));
-const emats = {}, emat = (c, k = .45) => emats[c + ':' + k] || (emats[c + ':' + k] = new THREE.MeshLambertMaterial({ color: c, emissive: C(c).multiplyScalar(k), flatShading: true }));
+const emats = {}, emat = (c, k = .45) => emats[c + ':' + k] || (emats[c + ':' + k] = new THREE.MeshToonMaterial({ color: c, gradientMap: GRAD, emissive: C(c).multiplyScalar(k) }));
 const ownBasic = c => { const m = new THREE.MeshBasicMaterial({ color: c }); m.userData.own = true; return m; };
 const BUBBLE = new THREE.MeshPhongMaterial({ color: 0xbfeaff, transparent: true, opacity: .35, shininess: 100, depthWrite: false });
 const world = new THREE.Group(); scene.add(world);   // solid scenery the shots can hit; rebuilt each level
@@ -263,130 +265,312 @@ function disposeTree(o) {
 }
 
 // ===== Characters =====
-function faceEyes(par, dx, y, z, r, boss) {
-  return [-1, 1].map(sx => {
-    const e = new THREE.Group(); e.position.set(sx * dx, y, z); par.add(e);
-    sp(e, basicMat(0xffffff), 0, 0, 0, r); sp(e, basicMat(0x2a1200), 0, -r * .05, r * .7, r * .56);
-    if (boss) { const b = bx(e, basicMat(0x4a1a00), 0, r * 1.3, r * .6, r * 2, r * .42, r * .3, false); b.rotation.z = sx * -.45; e.userData.brow = b; }
-    return e;
-  });
+// Ink outlines for scenery: every solid prop of a sensible size gets a thin hull
+const ws = V(), inkGeos = new WeakMap();
+function inkGeo(g) {   // hard-edged shapes (boxes, roofs) split their normals; the hull needs them joined or it cracks at corners
+  if (g.userData.keep && inkGeos.has(g)) return inkGeos.get(g);
+  const h = smoothNormals(g.clone()); h.userData.keep = !!g.userData.keep;
+  if (g.userData.keep) inkGeos.set(g, h);
+  return h;
 }
-function makeFlame(boss) {
+function inkTree(root, w) {
+  const list = []; root.traverse(o => { if (o.isMesh && !o.userData.ink) list.push(o); });
+  for (const o of list) {
+    const m = o.material; if (!m || m.isMeshBasicMaterial || m.transparent || m.side === THREE.BackSide || o.children.some(c => c.userData.ink)) continue;
+    const g = o.geometry; if (g === TORUS) continue;   // crater rims look scribbly with a line
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    o.getWorldScale(ws); const big = Math.max(ws.x, ws.y, ws.z), r = g.boundingSphere.radius * big;
+    if (r < .35 || r > 30 || Math.min(ws.x, ws.y, ws.z) < .15) continue;   // skip specks, thin trims, the ground and far hills
+    const ol = new THREE.Mesh(inkGeo(g), outlineMat(w, INK)); ol.userData.ink = true; o.add(ol);
+  }
+}
+// ===== Cartoon characters: cel shading, ink outlines, big glossy eyes =====
+const HIT = C('#bfeaff');
+const tmats = {}, toon = (c, vc = false) => tmats[c + ':' + vc] || (tmats[c + ':' + vc] = new THREE.MeshToonMaterial({ color: c, gradientMap: GRAD, vertexColors: vc }));
+const omats = {};
+function outlineMat(w, col) {   // inverted hull pushed out along the normal in view space, so the line is even on scaled parts
+  const k = w + ':' + col; if (omats[k]) return omats[k];
+  const m = new THREE.MeshBasicMaterial({ color: col, side: THREE.BackSide });
+  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>',
+    `vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0); mvPosition.xyz += normalize(normalMatrix * normal) * ${w.toFixed(3)}; gl_Position = projectionMatrix * mvPosition;`); };
+  m.customProgramCacheKey = () => 'ol' + k; return omats[k] = m;
+}
+const INK = 0x2a1240;
+function part(geo, material, par, x = 0, y = 0, z = 0, s = [1, 1, 1], line = .035, lineCol = INK, shadow = false) {
+  if (geo === BALL && Math.max(...s) < .3) geo = BALL_S;   // small bits don't need a fine sphere
+  const m = new THREE.Mesh(geo, material); m.position.set(x, y, z); m.scale.set(...s); m.castShadow = shadow; par.add(m);
+  if (line) m.add(new THREE.Mesh(geo, outlineMat(line, lineCol)));
+  return m;
+}
+const BALL = keep(new THREE.SphereGeometry(1, 20, 14)), BALL_S = keep(new THREE.SphereGeometry(1, 10, 7)), NCONE = keep(new THREE.ConeGeometry(1, 1, 10)), CAP = keep(new THREE.CapsuleGeometry(1, 1, 6, 12));
+const OCTA = keep(new THREE.OctahedronGeometry(1, 0)), SMILE = keep(new THREE.TorusGeometry(1, .22, 8, 20, Math.PI));
+const BLUSH = new THREE.MeshBasicMaterial({ color: 0xff7aa8, transparent: true, opacity: .75 });
+function glossyEye(par, x, y, z, r, iris = 0x3a1d0a) {
+  const e = new THREE.Group(); e.position.set(x, y, z); par.add(e);
+  part(BALL, toon(0xffffff), e, 0, 0, 0, [r, r * 1.18, r * .62], .025);
+  part(BALL, basicMat(iris), e, 0, -r * .08, r * .4, [r * .64, r * .76, r * .34], 0);
+  part(BALL, basicMat(0x0d0612), e, 0, -r * .1, r * .55, [r * .36, r * .44, r * .2], 0);
+  part(BALL, basicMat(0xffffff), e, -r * .22, r * .22, r * .66, [r * .2, r * .2, r * .08], 0);
+  part(BALL, basicMat(0xffffff), e, r * .2, -r * .3, r * .62, [r * .09, r * .09, r * .05], 0);
+  return e;
+}
+function smile(par, y, z, w, col, open = true) {
+  const m = new THREE.Mesh(SMILE, basicMat(col)); m.position.set(0, y, z); m.scale.setScalar(w); m.rotation.z = Math.PI; par.add(m);
+  if (open) { const t = new THREE.Mesh(BALL, basicMat(0xff5d7a)); t.position.set(0, y - w * .55, z - .02); t.scale.set(w * .7, w * .4, w * .2); par.add(t); }
+}
+const blush = (par, x, y, z, r) => { const m = new THREE.Mesh(BALL, BLUSH); m.position.set(x, y, z); m.scale.set(r, r * .6, r * .25); par.add(m); };
+function brows(par, dx, y, z, w, col, boss) {   // bosses get the grumpy slant
+  for (const sx of [-1, 1]) { const b = part(CAP, basicMat(col), par, sx * dx, y, z, [w * .22, w, w * .18], 0); b.rotation.z = Math.PI / 2 + sx * (boss ? -.45 : .3); }
+}
+const haloTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(.35, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const hmats = {};
+function halo(par, col, s, y) {
+  const h = new THREE.Sprite(hmats[col] || (hmats[col] = new THREE.SpriteMaterial({ map: haloTex, color: col, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
+  h.geometry.userData.keep = true; h.scale.setScalar(s); h.position.y = y; par.add(h); return h;
+}
+
+// Colour families: body, accents and eyes chosen together
+const FLAME_VARIANTS = [
+  { name: 'campfire', outer: [0xff3d12, 0xff9a1f], mid: [0xff8a1c, 0xffc93a], core: [0xffe066, 0xfff6c2], tongue: [0xff4a1c, 0xffb02e], line: 0x8a1a00, brow: 0x6a1800, glow: 0xff8a2a, spark: 0xffd23f },
+  { name: 'ember', outer: [0xb8100a, 0xff4a1c], mid: [0xff3d12, 0xff8a1c], core: [0xffa62e, 0xffe066], tongue: [0xb8100a, 0xff5a1f], line: 0x4a0600, brow: 0x3a0500, glow: 0xff4a1a, spark: 0xff9a1f },
+  { name: 'blue', outer: [0x1f5fff, 0x4fc3ff], mid: [0x4fa8ff, 0x9be0ff], core: [0xc8eeff, 0xffffff], tongue: [0x1f5fff, 0x6fd0ff], line: 0x0a2a7a, brow: 0x0a2060, glow: 0x4fb0ff, spark: 0xbff0ff },
+  { name: 'sparkler', outer: [0x14a04a, 0x6fe06a], mid: [0x5fd06a, 0xc4ff8a], core: [0xe4ffb0, 0xffffff], tongue: [0x14a04a, 0x8ae86a], line: 0x0a4a1a, brow: 0x08401a, glow: 0x7be86a, spark: 0xeaff8a },
+];
+const DINO_VARIANTS = [
+  { body: 0x5cc85c, acc: 0xff8c42, belly: 0xffe2a8, iris: 0x2b5a1a },
+  { body: 0x4fb3f0, acc: 0xffd23f, belly: 0xfff1cf, iris: 0x1d3f6b },
+  { body: 0xff7f2a, acc: 0x8a5ae0, belly: 0xfff4d6, iris: 0x6b3a10 },
+  { body: 0xa77be0, acc: 0x5ee0b0, belly: 0xffe9f6, iris: 0x4a2470 },
+  { body: 0xff8fb8, acc: 0x4fc3f7, belly: 0xfff1e6, iris: 0x7a1f45 },
+  { body: 0x3fc2b0, acc: 0xff6b6b, belly: 0xfff1cf, iris: 0x1f5a52 },
+];
+const ROCK_VARIANTS = [
+  { body: 0x9b8cc4, gems: [0x5ef2ff, 0xff7af6, 0x5ef2ff] },
+  { body: 0x8f929e, gems: [0x7fd8ff, 0xffffff, 0x7fd8ff] },
+  { body: 0xc0643c, gems: [0xffd23f, 0xffa62e, 0xffd23f] },
+  { body: 0x8fcbea, gems: [0xffffff, 0xbff0ff, 0xffffff] },
+  { body: 0xd6a23a, gems: [0xff7af6, 0xffb3e6, 0xff7af6] },
+];
+function variantFor(col) {   // a boss colour from the level: build a matching family around it
+  const c = C(col), hsl = {}; c.getHSL(hsl);
+  if (TH.target === 'dino') return { body: col, acc: new THREE.Color().setHSL((hsl.h + .45) % 1, .8, .6).getHex(), belly: 0xfff1cf, iris: c.clone().multiplyScalar(.4).getHex() };
+  return { body: col, gems: [0xffd23f, 0xff7af6, 0xffd23f] };
+}
+
+// --- Flame: a swooshing teardrop in three glowing layers ---
+function flameGeo(h, curl, a, b) {
+  const pts = []; for (let i = 0; i <= 20; i++) { const t = i / 20; pts.push(new THREE.Vector2(Math.max(.001, Math.sin(Math.PI * Math.pow(t, .55)) * (1 - .12 * t)), t * h)); }
+  const g = new THREE.LatheGeometry(pts, 24), p = g.attributes.position, col = new Float32Array(p.count * 3), A = C(a), B = C(b), k = new THREE.Color();
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i) / h; p.setX(i, p.getX(i) + curl * Math.pow(y, 2.6)); k.copy(A).lerp(B, Math.pow(y, .8)); col.set([k.r, k.g, k.b], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals(); return keep(g);
+}
+const FGEO = {};
+const flameGeos = v => FGEO[v.name] || (FGEO[v.name] = { outer: flameGeo(2.6, .42, ...v.outer), mid: flameGeo(2.1, .3, ...v.mid), core: flameGeo(1.5, .2, ...v.core),
+  tongue: [flameGeo(1.3, -.15, ...v.tongue), flameGeo(1.3, .15, ...v.tongue)] });
+function makeFlame(boss, v) {
+  v = v || FLAME_VARIANTS[boss ? 1 : 0];
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body); scene.add(g);
-  const cols = boss ? [0xe0231b, 0xff7518, 0xffd23f] : [0xff4a1c, 0xff9a1f, 0xffe14d], ms = cols.map(ownBasic);
-  const layer = (m, s, z, x = 0, rz = 0) => { const l = mesh(FLAME, m, x, 0, z, body, false); l.scale.set(s, s, s * .6); l.rotation.z = rz; return l; };
-  const tongues = [layer(ms[0], .5, -.1, -.62, .4), layer(ms[0], .52, -.1, .62, -.4)];
-  layer(ms[0], 1, 0); layer(ms[1], .72, .25); layer(ms[2], .45, .45);
-  const eyes = faceEyes(body, .27, .72, .74, .17, boss);
-  sp(body, basicMat(0x4a1a00), 0, .42, .84, boss ? .14 : .07, boss ? .06 : .07, .05);
-  for (const sx of [-1, 1]) sp(body, basicMat(0xff3b6b), sx * .48, .5, .72, .1);
-  g.userData = { body, tongues, eyes, ms, cols: cols.map(C), seed: rand(0, 100) };
+  const G_ = flameGeos(v), fm = new THREE.MeshBasicMaterial({ vertexColors: true }); fm.userData.own = true;   // one tintable material per flame
+  const outer = part(G_.outer, fm, body, 0, 0, 0, [1, 1, .7], .05, v.line);
+  const mid = part(G_.mid, fm, body, 0, 0, .3, [.8, .84, .64], 0);
+  const core = part(G_.core, fm, body, 0, 0, .56, [.55, .62, .42], 0);
+  const tongues = [-1, 1].map((sx, i) => { const t = part(G_.tongue[i], fm, body, sx * .62, .15, -.15, [.45, .9, .35], .04, v.line); t.rotation.z = -sx * .5; return t; });
+  const face = new THREE.Group(); face.position.set(0, .95, .98); body.add(face);
+  const eyes = [-1, 1].map(sx => glossyEye(face, sx * .29, .1, 0, .24));
+  brows(face, .3, .44, .05, .09, v.brow, boss);
+  smile(face, -.24, .06, .15, v.brow); blush(face, -.5, -.14, -.02, .11); blush(face, .5, -.14, -.02, .11);
+  halo(g, v.glow, boss ? 3.4 : 5.2, 1.2);
+  g.userData = { kind: 'flame', body, outer, mid, core, tongues, eyes, fm, seed: rand(0, 100) };
   return g;
 }
-const HIT = C('#bfeaff');
 function animFlame(g, t, hit, scale) {
   const u = g.userData, s = u.seed;
   g.scale.setScalar(Math.max(.001, scale));
-  u.body.scale.set(1 + Math.sin(t * 11 + s) * .04, 1 + Math.sin(t * 9 + s) * .08, 1);
-  u.tongues[0].rotation.z = .4 + Math.sin(t * 7 + s) * .12; u.tongues[1].rotation.z = -.4 - Math.sin(t * 8 + s) * .12;
-  u.eyes.forEach(e => e.scale.y = hit > 0 ? .3 : 1);
-  u.ms.forEach((m, i) => m.color.copy(u.cols[i]).lerp(HIT, hit > 0 ? .35 : 0));
+  u.body.scale.set(1 + Math.sin(t * 9 + s) * .04, 1 + Math.sin(t * 7.3 + s) * .06, 1);
+  u.outer.rotation.y = Math.sin(t * 2.1 + s) * .12; u.mid.rotation.y = -Math.sin(t * 2.7 + s) * .15; u.core.rotation.y = Math.sin(t * 3.3 + s) * .2;
+  u.tongues[0].rotation.z = .5 + Math.sin(t * 6 + s) * .14; u.tongues[1].rotation.z = -.5 - Math.sin(t * 6.6 + s) * .14;
+  const blink = (t + s) % 3.4 > 3.25;
+  u.eyes.forEach(e => e.scale.y = hit > 0 || blink ? .3 : 1);
+  u.fm.color.setRGB(1, 1, 1).lerp(HIT, hit > 0 ? .45 : 0);
   g.rotation.y = yawTo(g);
 }
-function makeDino(col, boss) {
+// --- Dino: chubby and spotty, with a tail, toes and back plates ---
+function makeDino(v, boss) {
+  v = v || DINO_VARIANTS[0];
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body); scene.add(g);
-  const dark = darker(col);
-  sp(body, col, 0, 1.15, -.15, .95, .85, 1.15, true);
-  sp(body, 0xfff3d6, 0, 1.05, .5, .62, .62, .4);
-  for (const sx of [-1, 1]) { sp(body, col, sx * .52, .35, .15, .33, .4, .38); sp(body, col, sx * .55, 1.35, .72, .16); }
-  cn(body, col, 0, 1, -1.5, .42, 1.4).rotation.x = -1.85;
-  for (let i = 0; i < 4; i++) cn(body, dark, 0, 2 - i * .2, -.25 - i * .38, .16, .36).rotation.x = -.5;
-  const head = new THREE.Group(); head.position.set(0, 2.1, .45); body.add(head);
-  sp(head, col, 0, .12, 0, .78, .62, .74);
-  sp(head, 0x7a1f2b, 0, -.12, .5, .44, .26, .2);
-  sp(head, 0xff7aa8, 0, -.22, .52, .22, .08, .12);
-  for (const sx of [-1, 1]) cn(head, 0xffffff, sx * .2, -.04, .68, .06, .14).rotation.x = Math.PI;
-  const jaw = new THREE.Group(); jaw.position.set(0, -.12, 0); head.add(jaw);
-  sp(jaw, col, 0, -.14, .25, .62, .24, .55);
-  const eyes = faceEyes(head, .3, .44, .5, .19, boss);
-  for (const sx of [-1, 1]) sp(head, 0xff7aa8, sx * .5, .02, .5, .12, .08, .06);
-  g.userData = { body, head, jaw, eyes, seed: rand(0, 100), turn: (Math.random() < .5 ? -1 : 1) * .55 };
+  const col = v.body, BM = toon(col), dark = C(col).multiplyScalar(.72).getHex();
+  part(BALL, BM, body, 0, 1.15, -.1, [1.05, .98, 1.15], .035, INK, true);
+  part(BALL, toon(v.belly), body, 0, 1.02, .55, [.72, .78, .5], .03);
+  for (const [x, y, z, r] of [[.78, 1.5, -.3, .17], [-.85, 1.2, -.1, .14], [.6, .95, -.75, .13], [-.5, 1.7, -.6, .12], [.9, 1.05, .1, .1], [-.2, 1.95, -.55, .1]]) {
+    const n = V(x / 1.05, (y - 1.15) / .98, (z + .1) / 1.15).normalize(), sp_ = part(BALL, toon(dark), body, x, y, z, [r, r, r * .35], 0); sp_.lookAt(sp_.position.clone().add(n));
+  }
+  for (const sx of [-1, 1]) {
+    part(CAP, BM, body, sx * .56, .42, .1, [.34, .2, .36]);
+    part(BALL, BM, body, sx * .6, .14, .38, [.36, .16, .44]);
+    for (const tx of [-.1, .1]) part(NCONE, toon(0xffffff), body, sx * .6 + tx, .12, .82, [.07, .15, .07], 0).rotation.x = Math.PI / 2;
+    const arm = new THREE.Group(); arm.position.set(sx * .86, 1.42, .3); arm.rotation.set(-.35, 0, sx * .55); body.add(arm);
+    part(CAP, BM, arm, 0, -.28, .1, [.15, .22, .15]).rotation.x = -.6;
+    const hand = new THREE.Group(); hand.position.set(0, -.5, .32); arm.add(hand);
+    part(BALL, BM, hand, 0, 0, 0, [.17, .15, .17]);
+  }
+  const tail = new THREE.Group(); tail.position.set(0, .95, -1.05); body.add(tail);
+  for (let i = 0; i < 4; i++) { const t = i / 3; part(BALL, BM, tail, 0, -.25 * Math.sin(t * Math.PI * .9) + t * t * .55, -t * 1.5, Array(3).fill(.5 - t * .34)); }
+  for (let i = 0; i < 6; i++) { const t = i / 5, a = -.25 - t * 1.9, r = .34 - Math.abs(t - .35) * .25;
+    part(NCONE, toon(v.acc), body, 0, 1.15 + Math.cos(a) * .98 + .12, -.1 + Math.sin(a) * 1.15, [r * .55, r * 1.25, r * .3], .03).rotation.x = a; }
+  const head = new THREE.Group(); head.position.set(0, 2.15, .5); body.add(head);
+  part(BALL, BM, head, 0, .1, 0, [.82, .7, .78], .035, INK, true);
+  part(BALL, BM, head, 0, -.12, .48, [.6, .42, .5]);
+  for (const sx of [-1, 1]) part(BALL, basicMat(C(col).multiplyScalar(.35).getHex()), head, sx * .16, -.04, .96, [.05, .035, .03], 0);
+  const jaw = new THREE.Group(); jaw.position.set(0, -.3, .78); head.add(jaw);
+  part(BALL, basicMat(0x7a1a2e), jaw, 0, 0, 0, [.3, .14, .14], 0);
+  part(BALL, basicMat(0xff7aa8), jaw, 0, -.06, .05, [.18, .06, .1], 0);
+  for (const sx of [-1, 1]) part(NCONE, toon(0xffffff), head, sx * .15, -.2, .9, [.05, .1, .05], 0).rotation.x = Math.PI;
+  const eyes = [-1, 1].map(sx => glossyEye(head, sx * .32, .38, .6, .22, v.iris));
+  if (boss) brows(head, .34, .66, .72, .13, C(col).multiplyScalar(.3).getHex(), true);
+  for (const sx of [-1, 1]) blush(head, sx * .52, -.02, .72, .12);
+  g.userData = { kind: 'dino', body, head, jaw, eyes, tail, seed: rand(0, 100), turn: (Math.random() < .5 ? -1 : 1) * .55 };
   return g;
 }
 function animDino(g, t, mood, scale) {
   const u = g.userData; g.scale.setScalar(Math.max(.001, scale));
   u.body.position.y = mood === 'hungry' ? Math.abs(Math.sin(t * 5 + u.seed)) * .12 : mood === 'happy' ? Math.abs(Math.sin(t * 9)) * .35 : 0;
-  u.jaw.rotation.x = mood === 'munch' ? .05 + .45 * Math.abs(Math.sin(t * 18)) : mood === 'happy' ? 0 : .38 + .1 * Math.sin(t * 4 + u.seed);
-  u.eyes.forEach(e => { e.scale.y = mood === 'happy' ? .25 : mood === 'munch' ? .6 : 1; if (e.userData.brow) e.userData.brow.visible = mood !== 'happy'; });
+  u.jaw.scale.y = mood === 'munch' ? .3 + 1.6 * Math.abs(Math.sin(t * 18)) : mood === 'happy' ? .4 : 1 + .35 * Math.sin(t * 4 + u.seed);
+  const blink = (t + u.seed) % 3.6 > 3.45;
+  u.eyes.forEach(e => e.scale.y = mood === 'happy' ? .25 : mood === 'munch' ? .6 : blink ? .2 : 1);
+  u.tail.rotation.y = Math.sin(t * 3 + u.seed) * (mood === 'happy' ? .5 : .25);
   g.rotation.y = yawTo(g) + u.turn;
   u.head.rotation.y = -u.turn * .7;
 }
-function makeRock(col, face = true, boss = false) {
+// --- Rock: a lumpy asteroid with soft craters and glowing gems ---
+function smoothNormals(g) {   // icospheres aren't indexed: average the normals of vertices that share a spot
+  const p = g.attributes.position, n = g.attributes.normal, sum = new Map(), key = i => `${p.getX(i).toFixed(4)},${p.getY(i).toFixed(4)},${p.getZ(i).toFixed(4)}`;
+  for (let i = 0; i < p.count; i++) { const k = key(i), a = sum.get(k) || V(); a.x += n.getX(i); a.y += n.getY(i); a.z += n.getZ(i); sum.set(k, a); }
+  for (let i = 0; i < p.count; i++) { const a = sum.get(key(i)).clone().normalize(); n.setXYZ(i, a.x, a.y, a.z); }
+  return g;
+}
+function rockGeo(seed) {
+  const g = new THREE.IcosahedronGeometry(1, 9), p = g.attributes.position, v = V(), cols = new Float32Array(p.count * 3);
+  const craters = Array.from({ length: 7 }, (_, i) => [V(Math.sin(i * 2.4 + seed), Math.cos(i * 1.7 + seed * 2), Math.sin(i * 3.1 + seed * 3)).normalize(), .22 + (i % 3) * .07]);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize();
+    let r = 1 + .1 * Math.sin(v.x * 3.1 + seed) * Math.sin(v.y * 2.7 + 2) + .07 * Math.sin(v.z * 4.3 + seed) + .025 * Math.sin(v.x * 11 + v.y * 9), shade = 1;
+    for (const [c, s] of craters) { const d = v.angleTo(c) / s; if (d < 1.25) { r -= .09 * Math.max(0, 1 - d * d) - .03 * Math.exp(-((d - 1.05) ** 2) * 30); if (d < 1) shade = Math.min(shade, .84 + .16 * d * d); } }
+    v.multiplyScalar(r); p.setXYZ(i, v.x, v.y, v.z); cols.set([shade, shade, shade], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); g.computeVertexNormals(); return keep(smoothNormals(g));
+}
+const ROCK_GEOS = [1.3, 4.7, 7.9].map(rockGeo);
+DODE = ROCK_GEOS[1]; ROCKGEO = ROCK_GEOS[2];   // scenery rocks share the smooth, cratered shapes
+function makeRock(v, face = true, boss = false) {
+  v = v || ROCK_VARIANTS[0];
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body); scene.add(g);
-  mesh(ROCKGEO, col, 0, 0, 0, body, true);
-  [[.5, .5, .6], [-.6, .2, .65], [.1, -.6, .7], [-.2, .7, -.6], [.6, -.3, -.6], [-.5, -.4, -.6]].forEach(([x, y, z]) => {
-    const n = V(x, y, z).normalize(), c = sp(body, darker(col, .7), n.x * .97, n.y * .97, n.z * .97, .24, .24, .08); c.lookAt(n.multiplyScalar(2));
-  });
+  part(pick(ROCK_GEOS), toon(v.body, true), body, 0, 0, 0, [1.12, 1, 1.05], .045, INK, true);
+  for (const [d, cc] of [[V(.45, .85, .1), v.gems[0]], [V(-.85, .35, -.2), v.gems[1]], [V(.3, -.5, -.8), v.gems[2]]]) {
+    d.normalize(); const cl = new THREE.Group(); cl.position.copy(d).multiplyScalar(.95); cl.quaternion.setFromUnitVectors(V(0, 1, 0), d); body.add(cl);
+    for (const [x, z, h, tilt] of [[0, 0, .55, 0], [.13, .05, .36, .5], [-.12, .06, .3, -.55]]) part(OCTA, basicMat(cc), cl, x, h * .5, z, [.1, h * .6, .1], .025).rotation.z = tilt;
+    if (face) halo(cl, cc, 1.3, .25);
+  }
   const fc = new THREE.Group(); g.add(fc);
-  const eyes = face ? faceEyes(fc, .3, .22, 1.02, .2, boss) : [];
-  if (face) { sp(fc, basicMat(0x3a2a20), 0, -.22, 1.05, boss ? .2 : .12, .07, .05); for (const sx of [-1, 1]) sp(fc, basicMat(0xff8fb1), sx * .55, -.05, .92, .12, .08, .05); }
-  g.userData = { body, eyes, seed: rand(0, 100) };
+  const eyes = face ? [-1, 1].map(sx => glossyEye(fc, sx * .32, .2, 1.12, .23, 0x3b2a5a)) : [];
+  if (face) { smile(fc, -.2, 1.2, .13, 0x3a2a20); blush(fc, -.58, -.05, 1.02, .12); blush(fc, .58, -.05, 1.02, .12); if (boss) brows(fc, .32, .52, 1.12, .1, 0x2a1a3a, true); }
+  g.userData = { kind: 'rock', body, eyes, seed: rand(0, 100) };
   return g;
 }
 function animRock(g, t, hit, scale, base) {
   const u = g.userData; g.scale.setScalar(Math.max(.001, scale));
-  u.body.rotation.x = t * .5 + u.seed; u.body.rotation.z = t * .3;
-  u.eyes.forEach(e => e.scale.y = hit > 0 ? .3 : 1);
+  u.body.rotation.x = t * .4 + u.seed; u.body.rotation.z = t * .25;
+  const blink = (t + u.seed) % 3.8 > 3.65;
+  u.eyes.forEach(e => e.scale.y = hit > 0 || blink ? .3 : 1);
   if (base) g.position.y = base.y + Math.sin(t * 1.8 + u.seed) * .3;
   g.rotation.y = yawTo(g);
 }
+// --- Rescue critters, same cartoon look: small, round, big-eyed ---
+const LINE_S = .025;   // thinner ink for the little ones
+const RING = keep(new THREE.TorusGeometry(1, .28, 8, 20)), DISC = keep(new THREE.CylinderGeometry(1, 1, 1, 20));
 function makePet(type) {
   const g = new THREE.Group(); scene.add(g);
-  const [c, ear, belly] = { dog: [0xc98b4f, 0x7a4e26, 0xf1d3b0], cat: [0xff9f43, 0xe07b20, 0xffe0b8], bunny: [0xf4f1ec, 0xffb3c6, 0xffffff] }[type];
-  sp(g, c, 0, .5, 0, .5, .45, .55, true); sp(g, belly, 0, .5, .3, .32);
-  sp(g, c, 0, 1.2, .12, .44); sp(g, belly, 0, 1.08, .48, .26, .18, .18); sp(g, 0x3a2318, 0, 1.15, .66, .07);
-  for (const sx of [-1, 1]) {
-    sp(g, 0x2a1a10, sx * .16, 1.3, .5, .075);
-    if (type === 'dog') bx(g, ear, sx * .42, 1.2, .05, .18, .5, .12, false).rotation.z = sx * .35;
-    if (type === 'cat') cn(g, c, sx * .26, 1.6, .05, .16, .38).rotation.z = sx * -.3;
-    if (type === 'bunny') { const e = sp(g, c, sx * .17, 1.9, 0, .11, .42, .09); e.rotation.z = sx * -.12; sp(g, ear, sx * .17, 1.9, .06, .06, .32, .05).rotation.z = sx * -.12; }
-    sp(g, c, sx * .28, .12, .3, .17);
+  const [c, ear, belly] = { dog: [0xd39a5c, 0x7a4e26, 0xfbe3c4], cat: [0xff9f43, 0xe07b20, 0xffe6c4], bunny: [0xf6f2ee, 0xffb3c6, 0xffffff] }[type], B = toon(c);
+  part(BALL, B, g, 0, .5, -.02, [.5, .45, .52], LINE_S, INK, true);
+  part(BALL, toon(belly), g, 0, .48, .32, [.3, .3, .2], 0);
+  for (const sx of [-1, 1]) { part(BALL, B, g, sx * .24, .12, .32, [.15, .12, .18], LINE_S); part(BALL, B, g, sx * .36, .25, -.25, [.2, .22, .24], LINE_S); }
+  const head = new THREE.Group(); head.position.set(0, 1.16, .1); g.add(head);
+  part(BALL, B, head, 0, 0, 0, [.46, .42, .42], LINE_S, INK, true);
+  part(BALL, toon(belly), head, 0, -.12, .32, [.24, .16, .16], 0);
+  part(BALL, basicMat(0x3a2318), head, 0, -.04, .46, [.07, .05, .05], 0);
+  smile(head, -.18, .45, .06, 0x3a2318);
+  for (const sx of [-1, 1]) { glossyEye(head, sx * .17, .1, .32, .12, 0x4a2a12); blush(head, sx * .3, -.08, .32, .07); }
+  if (type === 'dog') {
+    for (const sx of [-1, 1]) { const e = part(CAP, toon(ear), head, sx * .42, -.02, -.02, [.12, .2, .08], LINE_S); e.rotation.z = sx * .3; }
+    const collar = part(RING, toon(0xe63946), g, 0, .86, .02, [.3, .3, .3], 0); collar.rotation.x = Math.PI / 2;
+    part(BALL, toon(0xffd23f), g, 0, .78, .3, [.07, .07, .04], 0);
+    g.userData.tail = part(CAP, B, g, 0, .62, -.52, [.07, .16, .07], LINE_S);
+  } else if (type === 'cat') {
+    for (const sx of [-1, 1]) { const e = part(NCONE, B, head, sx * .26, .38, -.02, [.15, .3, .1], LINE_S); e.rotation.z = sx * -.25; part(NCONE, toon(0xffb3c6), e, 0, -.05, .25, [.55, .6, .3], 0); }
+    for (let i = 0; i < 4; i++) part(BALL, B, g, 0, .4 + i * .16 + i * i * .02, -.5 - i * .1, [.09, .09, .09], LINE_S);
+  } else {
+    for (const sx of [-1, 1]) { const e = part(CAP, B, head, sx * .15, .6, -.04, [.1, .3, .07], LINE_S); e.rotation.z = sx * -.12; part(CAP, toon(ear), e, 0, 0, .55, [.55, .8, .3], 0); }
+    part(BALL, toon(0xffffff), g, 0, .45, -.55, [.15, .15, .15], LINE_S);
   }
   return g;
 }
 function makeBaby(type) {
   const g = new THREE.Group(); scene.add(g);
-  const c = { rex: 0x7ed957, trike: 0x6fc3ff, long: 0xffb74d }[type];
-  sp(g, c, 0, .55, 0, .5, .45, .6, true); sp(g, 0xfff3d6, 0, .5, .32, .3);
-  cn(g, c, 0, .45, -.75, .25, .7).rotation.x = -1.8;
-  for (const sx of [-1, 1]) sp(g, c, sx * .3, .15, .15, .16);
-  let hy = 1.1, hz = .35;
-  if (type === 'long') { cy(g, c, 0, 1.25, .25, .16, 1.1, false); hy = 1.85; hz = .45; }
-  sp(g, c, 0, hy, hz, .38);
-  if (type === 'trike') { const f = cy(g, 0xb3e5ff, 0, hy + .15, hz - .25, .5, .08, false); f.rotation.x = Math.PI / 2 - .3; for (const sx of [-1, 1]) cn(g, 0xffffff, sx * .14, hy + .35, hz + .15, .05, .25).rotation.x = .5; }
-  if (type === 'rex') for (const sx of [-1, 1]) sp(g, c, sx * .3, .75, .5, .08);
-  for (const sx of [-1, 1]) { sp(g, 0x2a1a10, sx * .14, hy + .08, hz + .32, .07); sp(g, 0xff9bb5, sx * .25, hy - .07, hz + .28, .07, .05, .04); }
-  sp(g, 0xfffaf0, 0, .12, 0, .55, .22, .6);   // eggshell cup
+  const c = { rex: 0x6fd65a, trike: 0x5fb8f5, long: 0xffa24d }[type], B = toon(c), cream = toon(0xfff1cf);
+  part(BALL, B, g, 0, .58, -.02, [.45, .42, .5], LINE_S, INK, true);
+  part(BALL, cream, g, 0, .54, .3, [.28, .28, .18], 0);
+  part(NCONE, B, g, 0, .5, -.62, [.18, .55, .18], LINE_S).rotation.x = -1.75;
+  for (const sx of [-1, 1]) part(BALL, B, g, sx * .28, .2, .18, [.15, .12, .18], LINE_S);
+  let hy = 1.08, hz = .28;
+  if (type === 'long') { part(CAP, B, g, 0, 1.25, .22, [.15, .45, .15], LINE_S).rotation.x = .15; hy = 1.82; hz = .38; }
+  const head = new THREE.Group(); head.position.set(0, hy, hz); g.add(head);
+  part(BALL, B, head, 0, 0, 0, [.36, .32, .34], LINE_S, INK, true);
+  part(BALL, B, head, 0, -.08, .24, [.24, .16, .18], LINE_S);
+  smile(head, -.12, .41, .06, 0x3a1a10);
+  for (const sx of [-1, 1]) { glossyEye(head, sx * .14, .1, .26, .11, C(c).multiplyScalar(.35).getHex()); blush(head, sx * .26, -.06, .26, .06); }
+  if (type === 'trike') {
+    part(DISC, toon(0xb3e5ff), head, 0, .16, -.18, [.42, .06, .42], LINE_S).rotation.x = Math.PI / 2 - .35;
+    for (const sx of [-1, 1]) part(NCONE, toon(0xffffff), head, sx * .13, .3, .16, [.04, .2, .04], 0).rotation.x = .5;
+    part(NCONE, toon(0xffffff), head, 0, .02, .44, [.035, .12, .035], 0).rotation.x = 1.2;
+  }
+  if (type === 'rex') for (let i = 0; i < 3; i++) part(NCONE, toon(0xff8c42), g, 0, .98 - i * .05, -.12 - i * .22, [.07, .16, .05], 0).rotation.x = -.4 - i * .3;
+  // the eggshell it hatched from, with a zigzag rim
+  part(BALL, toon(0xfffaf0), g, 0, .14, 0, [.55, .24, .6], LINE_S);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; part(NCONE, toon(0xfffaf0), g, Math.sin(a) * .5, .34, Math.cos(a) * .54, [.09, .16, .05], 0).rotation.y = a; }
   return g;
 }
 function makeAlien(type) {
   const g = new THREE.Group(); scene.add(g);
-  const c = { zib: 0x7ed957, pip: 0xff8fc8, bloo: 0x6fa8ff }[type];
-  sp(g, c, 0, .7, 0, .55, .62, .5, true);
-  for (const sx of [-1, 1]) sp(g, c, sx * .25, .1, .1, .16, .12, .2);
-  const eye = (x, y, r) => { sp(g, 0xffffff, x, y, .42, r); sp(g, 0x2a1a10, x, y, .42 + r * .7, r * .5); };
-  if (type === 'zib') { eye(0, .85, .24); cy(g, c, 0, 1.45, 0, .04, .5, false); sp(g, 0xffd23f, 0, 1.72, 0, .1); }
-  if (type === 'pip') { eye(-.18, .85, .15); eye(.18, .85, .15); for (const sx of [-1, 1]) sp(g, c, sx * .45, 1.2, 0, .18); }
-  if (type === 'bloo') { eye(-.22, .8, .12); eye(.22, .8, .12); eye(0, 1.05, .12); }
-  sp(g, 0x3a1a2a, 0, .5, .48, .1, .04, .04);
+  const c = { zib: 0x6fd65a, pip: 0xff8fc8, bloo: 0x6fa8ff }[type], B = toon(c), lite = toon(C(c).lerp(C(0xffffff), .55).getHex());
+  part(BALL, B, g, 0, .7, 0, [.55, .62, .5], LINE_S, INK, true);
+  part(BALL, lite, g, 0, .52, .3, [.32, .3, .22], 0);
+  for (const sx of [-1, 1]) { part(BALL, B, g, sx * .25, .1, .12, [.17, .12, .2], LINE_S); part(CAP, B, g, sx * .55, .72, .1, [.08, .14, .08], LINE_S).rotation.z = sx * .9; }
+  const iris = C(c).multiplyScalar(.3).getHex();
+  if (type === 'zib') {
+    glossyEye(g, 0, .9, .4, .22, iris);
+    part(CAP, B, g, 0, 1.45, 0, [.035, .22, .035], LINE_S);
+    part(BALL, basicMat(0xffd23f), g, 0, 1.75, 0, [.11, .11, .11], LINE_S); halo(g, 0xffd23f, 1, 1.75);
+  } else if (type === 'pip') {
+    for (const sx of [-1, 1]) { glossyEye(g, sx * .19, .9, .38, .14, iris); part(CAP, B, g, sx * .25, 1.38, -.02, [.035, .16, .035], LINE_S).rotation.z = -sx * .35; part(BALL, toon(0xfff275), g, sx * .36, 1.6, -.02, [.09, .09, .09], LINE_S); }
+  } else {
+    glossyEye(g, -.22, .86, .38, .12, iris); glossyEye(g, .22, .86, .38, .12, iris); glossyEye(g, 0, 1.1, .36, .12, iris);
+  }
+  smile(g, .58, .48, .08, 0x3a1a2a);
+  for (const sx of [-1, 1]) blush(g, sx * .34, .66, .4, .07);
   return g;
 }
 function makeEgg() {
   const g = new THREE.Group(); scene.add(g);
-  sp(g, 0xfffaf0, 0, 0, 0, .5, .65, .5, true);
-  [[.25, .2, .38], [-.3, -.1, .35], [.05, -.35, .42]].forEach(([x, y, z]) => sp(g, 0x81c784, x, y, z, .12, .12, .06));
+  part(BALL, toon(0xfffaf0), g, 0, 0, 0, [.5, .65, .5], .03, INK, true);
+  [[.25, .2, .38], [-.3, -.1, .35], [.05, -.35, .42], [-.1, .4, .32]].forEach(([x, y, z]) => part(BALL, toon(0x7ed957), g, x, y, z, [.12, .12, .06], 0));
   g.userData = { seed: rand(0, 10) };
   return g;
+}
+// --- Clouds: puffy, flat-bottomed, cel-shaded ---
+const CLOUD_PUFFS = [[0, 0, 0, 1], [-1.1, -.25, .1, .75], [1.1, -.2, -.1, .8], [-.5, .45, -.2, .7], [.55, .42, .15, .65], [1.9, -.42, 0, .5], [-1.9, -.42, 0, .5]];
+function puffCloud(par, s, material, line, lineCol) {
+  for (const [x, y, z, r] of CLOUD_PUFFS) part(BALL, material, par, x * s, y * s, z * s, [r * s, r * s * .85, r * s], line, lineCol);
+  part(BALL, material, par, 0, -.42 * s, 0, [2.3 * s, .38 * s, 1 * s], line, lineCol);
 }
 
 // ===== Scenery props =====
@@ -420,7 +604,7 @@ const WINTEX = (() => {
 })();
 function towerMat(col, w, h) {
   const t = WINTEX.clone(); t.needsUpdate = true; t.repeat.set(Math.max(1, Math.round(w / 2.2)) / 4, Math.max(1, Math.round(h / 2.4)) / 8);
-  const m = new THREE.MeshLambertMaterial({ color: col, emissive: 0xffe28a, emissiveMap: t, flatShading: true }); m.userData.own = true; return m;
+  const m = new THREE.MeshToonMaterial({ color: col, gradientMap: GRAD, emissive: 0xffe28a, emissiveMap: t }); m.userData.own = true; return m;
 }
 const TOWER_COLS = [0x3b3f7a, 0x4a4f8f, 0x5a4a8a, 0x34386e, 0x2f5a6e];
 function tower(w, h, d, col, balcony) {
@@ -478,8 +662,6 @@ function floatRock(pos, s, col) { const m = mesh(ROCKGEO, col, pos.x, pos.y, pos
 function lamp(pos, col = 0xffe9a8) { const g = grp(pos.x, pos.z); cy(g, 0x3a3a48, 0, 2, 0, .1, 4, false); sp(g, basicMat(col), 0, 4.1, 0, .32); return g; }
 
 // ===== Themes =====
-const DINO_COLS = [0x66bb6a, 0x4fc3f7, 0xffb74d, 0xba68c8, 0xf06292, 0x4db6ac];
-const ROCK_COLS = [0xb0a898, 0x9a96a8, 0xa58b6e, 0xbfa6d6];
 const ICONS = {
   fire: '<svg viewBox="0 0 100 100"><path d="M50 8C62 30 80 40 80 64a30 30 0 0 1-60 0c0-14 8-22 14-30 2 10 6 14 10 16C46 34 44 20 50 8z" fill="#ffd23f"/><path d="M50 40c8 12 18 18 18 30a18 18 0 0 1-36 0c0-10 10-16 18-30z" fill="#fff3b0"/><circle cx="43" cy="66" r="4" fill="#4a1a00"/><circle cx="57" cy="66" r="4" fill="#4a1a00"/><path d="M45 76q5 4 10 0" stroke="#4a1a00" stroke-width="3" fill="none" stroke-linecap="round"/></svg>',
   dino: '<svg viewBox="0 0 100 100"><path d="M22 70c0-26 14-46 38-46 16 0 26 10 26 24 0 8-6 12-14 12H58v10c0 10-8 16-18 16s-18-6-18-16z" fill="#c8f7a8"/><circle cx="64" cy="40" r="6" fill="#fff"/><circle cx="66" cy="40" r="3.2" fill="#2a1200"/><path d="M60 60h22" stroke="#2a6a1a" stroke-width="4" stroke-linecap="round"/><path d="M30 34l-6-8M38 28l-2-10M48 24l2-10" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="78" cy="78" r="8" fill="#e63946"/><circle cx="68" cy="84" r="6" fill="#7b2cbf"/></svg>',
@@ -567,10 +749,10 @@ const ring = new THREE.Mesh(TORUS, new THREE.MeshBasicMaterial({ color: 0xffd6f5
 ring.position.copy(planet.position); ring.scale.set(62, 62, 14); ring.rotation.set(1.2, .3, .2);
 const moonM = new THREE.Mesh(SPH, new THREE.MeshBasicMaterial({ color: 0xfff6d8, fog: false })); moonM.position.set(-110, 150, -320); moonM.scale.setScalar(14);
 skyG.add(stars, planet, ring, moonM);
-const clouds = [], cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x9aa7b8 });
+const clouds = [], cloudMat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: GRAD, emissive: 0x5a6a80 });
 for (let i = 0; i < 14; i++) {
   const g = new THREE.Group(); scene.add(g);
-  for (let k = 0; k < 4; k++) mesh(new THREE.SphereGeometry(rand(3, 5), 14, 10), cloudMat, k * 4 - 6, rand(-1, 1.5), rand(-1.5, 1.5), g, false);
+  puffCloud(g, rand(3.2, 4.6), cloudMat, .35, 0x9fb6dc); g.rotation.y = rand(-.4, .4);
   clouds.push(g);
 }
 
@@ -750,9 +932,10 @@ function buildLevel(th, li) {
     cn(g, 0x6d4c41, 0, 30, 0, 60, 60); cn(g, basicMat(0xff7a1a), 0, 55, 0, 14, 12); volcanoTop = vp.clone().setY(62);
   }
   clouds.forEach(c => { c.visible = !LV.space && !LV.night; c.position.set(mid.x + rand(-150, 150), rand(38, 60), mid.z + rand(-rad - 40, rad + 40)); });
-  rainCloud.children.forEach(m => m.material = mat(LV.space ? 0xb79cff : TH.id === 'dino' ? 0xffe0ec : 0xdfe6f0));
+  buildRainCloud(LV.space ? 0xb79cff : TH.id === 'dino' ? 0xffd6e8 : 0xe8eef8);
   // projectile look for this world
   water.mat.size = TH.proj.size; water.mat.blending = TH.proj.add ? THREE.AdditiveBlending : THREE.NormalBlending; water.mat.needsUpdate = true;
+  world.updateMatrixWorld(true); inkTree(world, .06);
   document.documentElement.style.setProperty('--acc', TH.acc);
 }
 
@@ -843,12 +1026,18 @@ const G = { scene: 'menu', mode: 'drive', lvl: 0, u: .02, stop: 0, wait: 0, t: 0
 const MAXHP = 5;
 const inp = { x: innerWidth / 2, y: innerHeight * .45, down: false, key: false };
 const rainCloud = new THREE.Group(); scene.add(rainCloud); rainCloud.visible = false;
-[[-3, 0, 3.2], [0, .8, 4], [3, 0, 3.4], [1, -.5, 3], [-1.5, -.6, 3]].forEach(([x, y, r]) => sp(rainCloud, 0xdfe6f0, x, y, 0, r));
+function buildRainCloud(col) {   // the power-up cloud, with a happy face
+  disposeTree(rainCloud); rainCloud.clear();
+  puffCloud(rainCloud, 2.6, toon(col), .08, INK);
+  const face = new THREE.Group(); face.position.set(0, -.55, 2.35); face.rotation.x = .45; rainCloud.add(face);
+  for (const sx of [-1, 1]) { glossyEye(face, sx * .75, .3, 0, .42, 0x2a3a5a); blush(face, sx * 1.35, -.25, -.1, .25); }
+  smile(face, -.35, .1, .3, 0x2a1240);
+}
 
-function makeTarget(boss, col) {
-  if (TH.target === 'flame') return makeFlame(boss);
-  if (TH.target === 'dino') return makeDino(col, boss);
-  return makeRock(col, true, boss);
+function makeTarget(boss, v) {
+  if (TH.target === 'flame') return makeFlame(boss, v);
+  if (TH.target === 'dino') return makeDino(v, boss);
+  return makeRock(v, true, boss);
 }
 function targetScale(o, base) {
   const fr = Math.max(0, o.hp) / o.max, k = o.pop === undefined ? 1 : easeBack(o.pop);
@@ -866,8 +1055,13 @@ function targetCenter(o, boss) {
   return [p.clone(), (1.15 * s + (boss ? 0 : .4)) * k];
 }
 function addTarget(pos, size, delay = 0, hp = 1) {
-  const col = TH.target === 'dino' ? pick(DINO_COLS) : pick(ROCK_COLS);
-  const f = { g: makeTarget(false, col), col, pos: pos.clone(), size, hp, max: hp, delay, pop: 0, hit: 0, atk: rand(1.5, 4.5) + delay, wind: 0 };
+  let v;
+  if (TH.target === 'flame') {   // most flames are campfires; later levels add tougher blue ones, and now and then a sparkler bonus
+    const r = Math.random(); v = FLAME_VARIANTS[G.lvl >= 1 && r < .2 ? 2 : r > .93 ? 3 : 0];
+    if (v.name === 'blue') hp *= 1.6;
+  } else v = pick(TH.target === 'dino' ? DINO_VARIANTS : ROCK_VARIANTS);
+  const col = v.body || v.glow;
+  const f = { g: makeTarget(false, v), v, col, pos: pos.clone(), size, hp, max: hp, delay, pop: 0, hit: 0, atk: rand(1.5, 4.5) + delay, wind: 0 };
   f.g.position.copy(pos); f.g.visible = delay <= 0; f.g.scale.setScalar(.001); G.fires.push(f); return f;
 }
 function addCrit(pos, type) {
@@ -958,11 +1152,12 @@ function popperStep(f, dt) {   // returns false while hidden
 // enemy attacks: a wind-up, then a throw at the vehicle; shoot it down or take a little bump
 function makeCoconut() {
   const g = new THREE.Group(); scene.add(g);
-  sp(g, 0x7a4a26, 0, 0, 0, .55); for (const [x, y] of [[-.15, .12], [.15, .12], [0, -.1]]) sp(g, basicMat(0x3a2210), x, y, .5, .08, .08, .05);
+  part(BALL, toon(0x8a5530), g, 0, 0, 0, [.55, .55, .55], .03);
+  for (const [x, y] of [[-.15, .12], [.15, .12], [0, -.1]]) part(BALL, basicMat(0x3a2210), g, x, y, .5, [.08, .08, .05], 0);
   return g;
 }
 function throwShot(from) {
-  const g = TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeCoconut() : makeRock(pick(ROCK_COLS), false);
+  const g = TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeCoconut() : makeRock(pick(ROCK_VARIANTS), false);
   g.position.copy(from);
   G.shots.push({ g, shot: true, from: from.clone(), t: 0, T: 1.75, hp: .18, off: V(rand(-.7, .7), rand(-.45, .2), 0) });
   tone(260, .3, 'sine', .09, 620);
@@ -1016,7 +1211,7 @@ function makeItem(type) {
 }
 function spawnItem(type, pos) { const it = { g: makeItem(type), type, base: pos.clone(), t: 0 }; it.g.position.copy(pos); G.items.push(it); tone(1200, .2, 'sine', .08, 1600); }
 function spawnBoss() {
-  const B = { g: makeTarget(true, LV.bossCol || 0xe0231b), hp: LV.bossHp, max: LV.bossHp, t: 0, enter: 0, emberT: 3.5, hit: 0, pos: BC.clone() };
+  const B = { g: makeTarget(true, TH.target === 'flame' ? null : variantFor(LV.bossCol || 0xe0231b)), hp: LV.bossHp, max: LV.bossHp, t: 0, enter: 0, emberT: 3.5, hit: 0, pos: BC.clone() };
   B.g.position.copy(BC); B.g.scale.setScalar(.001); G.boss = B; G.itemT = 6;
   addCrit(LOOKP, TH.crit[2]);
   $('bossname').textContent = TH.bossName; $('bossbar').hidden = false; banner(TH.bossName + '!', TH.bossSub, 1.8); TH.snd.boss(); G.shake = .6;
@@ -1036,6 +1231,7 @@ function targetOut(f) {
   const [c] = targetCenter(f), crit = f.critT !== undefined && G.t - f.critT < .3;
   G.combo = G.comboT > 0 ? Math.min(8, G.combo + 1) : 1; G.comboT = 2.5; G.out++;
   addScore(100 * G.combo * (crit ? 2 : 1), c); TH.snd.done();
+  if (f.v && f.v.name === 'sparkler') { addScore(300, c.clone().setY(c.y + 2.2), 'pet'); sparkle(c, 30, 8, ['#7be86a', '#eaff8a', '#ffffff'].map(C)); tone(1320, .12, 'triangle', .1, 1980, .1); }
   if (crit) { G.crits++; pop3(c.clone().setY(c.y + 1.4), 'CRITICAL!', 'crit', 1); tone(1568, .12, 'square', .06, 2093, .05); }
   if (TH.target === 'flame') { steam(c, 14, 1); sparkle(c, 16); removeObj(f); }
   else if (TH.target === 'dino') { hearts(c, 10); sparkle(c, 8); leave(f, false); }
@@ -1262,7 +1458,7 @@ function play(dt) {
   // --- rain power-up ---
   rainCloud.visible = G.rainT > 0;
   if (G.rainT > 0) {
-    const c = (G.mode === 'fight' ? STOPS[G.stop].F : G.mode === 'drive' ? G.look.clone().setY(0) : BC).clone(); rainCloud.position.copy(c).setY(14 + Math.sin(G.t * 2) * .3);
+    const c = (G.mode === 'fight' ? STOPS[G.stop].F : G.mode === 'drive' ? G.look.clone().setY(0) : BC).clone(); rainCloud.position.copy(c).setY(12.5 + Math.sin(G.t * 2) * .3); rainCloud.rotation.y = yawTo(rainCloud);
     for (let i = 0; i < 5; i++) water.add(c.clone().add(V(rand(-9, 9), 12, rand(-9, 9))), V(0, -24, 0), 1, pick(projCols), TH.proj.g ? 4 : 0, 0, splash);
     G.fires.forEach(f => { if (f.g.visible) { f.hp -= dt * .9; f.hit = .1; } });
     if (G.boss && G.boss.enter >= 1) G.boss.hp -= dt * .7;
@@ -1319,7 +1515,7 @@ function play(dt) {
         if (Math.random() < .4 && G.shots.length < 2 && G.dizzy <= 0) { pop3(from.clone().setY(from.y + 2.5), '!', 'warn', .7); throwShot(from); }
         else {
         const to = BC.clone().lerp(cam.position, rand(.25, .55)).addScaledVector(END.n, rand(-8, 8)).setY(0), T = 1.6;
-        const g = TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeEgg() : makeRock(pick(ROCK_COLS), false);
+        const g = TH.target === 'flame' ? makeFlame(false) : TH.target === 'dino' ? makeEgg() : makeRock(pick(ROCK_VARIANTS), false);
         const e = { g, ember: true, vel: to.sub(from).divideScalar(T).add(V(0, 7 * T, 0)) };
         g.position.copy(from); G.embers.push(e); tone(600, .3, 'sine', .08, 300);
         }
