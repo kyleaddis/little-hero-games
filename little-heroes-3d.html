@@ -943,26 +943,57 @@ function buildLevel(th, li) {
 const rig = new THREE.Group(); cam.add(rig);
 let tool = null, riders = null, sirens = [];
 const SLOTS = [V(-1.5, -1.47, -3.1), V(-.85, -1.47, -3.4), V(1.5, -1.47, -3.1)];
+function roundBox(w, h, d, r) {   // a box with soft, rounded top edges (extruded rounded rectangle)
+  const sh = new THREE.Shape(), x = w / 2 - r, z = d / 2 - r;
+  sh.moveTo(-x, -d / 2); sh.lineTo(x, -d / 2); sh.quadraticCurveTo(w / 2, -d / 2, w / 2, -z); sh.lineTo(w / 2, z); sh.quadraticCurveTo(w / 2, d / 2, x, d / 2);
+  sh.lineTo(-x, d / 2); sh.quadraticCurveTo(-w / 2, d / 2, -w / 2, z); sh.lineTo(-w / 2, -z); sh.quadraticCurveTo(-w / 2, -d / 2, -x, -d / 2);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(.01, h - r), bevelEnabled: true, bevelSize: r * .9, bevelThickness: r, bevelSegments: 4, curveSegments: 6 });
+  g.rotateX(-Math.PI / 2); g.computeBoundingBox(); g.translate(0, -(g.boundingBox.max.y + g.boundingBox.min.y) / 2, 0); return g;
+}
+const rp = (geo, c, par, x, y, z, line = .012) => part(geo, typeof c === 'number' ? toon(c) : c, par, x, y, z, [1, 1, 1], line);
+const tubeZ = (r1, r2, len, seg = 18) => new THREE.CylinderGeometry(r1, r2, len, seg).rotateX(Math.PI / 2);
+const glow = c => { const m = new THREE.MeshBasicMaterial({ color: c }); m.userData.own = true; return m; };
 function buildRig() {
   disposeTree(rig); rig.clear(); sirens = [];
-  const hoodCol = { fire: 0xe8262b, dino: 0xb08a52, space: 0xc5ccd6 }[TH.id];
-  bx(rig, hoodCol, 0, -1.72, -2.6, 4.4, .5, 2.2, false);
+  const hoodCol = { fire: 0xe8262b, dino: 0xc49a5c, space: 0xeef1f6 }[TH.id];
+  rp(roundBox(4.4, .5, 2.2, .18), hoodCol, rig, 0, -1.72, -2.6, .02);
   if (TH.id === 'fire') {
-    bx(rig, 0xffffff, 0, -1.46, -1.7, 4.42, .06, .2, false);
-    sirens = [bx(rig, ownBasic(0xff2d2d), -1.6, -1.42, -3.4, .3, .12, .3, false), bx(rig, ownBasic(0x2255aa), 1.6, -1.42, -3.4, .3, .12, .3, false)];
+    rp(roundBox(4.3, .06, .22, .03), 0xffffff, rig, 0, -1.46, -1.72, 0);
+    rp(roundBox(.5, .04, 1.6, .02), 0xffd23f, rig, 0, -1.45, -2.65, 0);
+    sirens = [-1, 1].map(sx => { const d = rp(new THREE.SphereGeometry(.2, 18, 10, 0, TAU, 0, Math.PI / 2), glow(sx < 0 ? 0xff3b3b : 0x3d7bff), rig, sx * 1.6, -1.47, -3.4); d.scale.set(1, .7, 1); return d; });
+    for (const sx of [-1, 1]) rp(tubeZ(.24, .24, .08).rotateX(Math.PI / 2), 0x9aa5b1, rig, sx * 1.6, -1.47, -3.4, 0);
   } else if (TH.id === 'dino') {
-    bx(rig, 0x5d8a3a, 0, -1.46, -2.6, .6, .04, 2.2, false);
-    for (const sx of [-1, 1]) sp(rig, ownBasic(0xfff4a8), sx * 1.6, -1.48, -3.72, .1, .08, .04);
+    rp(roundBox(.7, .05, 2.1, .02), 0x5d8a3a, rig, 0, -1.45, -2.6, 0);
+    for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) rp(new THREE.SphereGeometry(.07, 10, 6), 0x8a5a35, rig, sx * (1.2 + i * .3), -1.47, -2.2 - i * .4, 0);
+    for (const sx of [-1, 1]) { rp(tubeZ(.17, .17, .1), 0x6b7280, rig, sx * 1.6, -1.42, -3.66); rp(new THREE.CircleGeometry(.13, 16), glow(0xfff4a8), rig, sx * 1.6, -1.42, -3.72, 0).rotation.y = Math.PI; }
   } else {
-    bx(rig, 0xb0bec5, 0, -1.46, -2.6, 2.4, .04, 1.6, false); bx(rig, 0xff7043, 0, -1.45, -1.65, 4.42, .05, .16, false);
-    sirens = [sp(rig, ownBasic(0x5ef2ff), -1.6, -1.44, -3.4, .08), sp(rig, ownBasic(0x5ef2ff), 1.6, -1.44, -3.4, .08)];
+    rp(roundBox(2.4, .05, 1.6, .04), 0xb7c3d0, rig, 0, -1.45, -2.6, 0);
+    rp(roundBox(4.3, .06, .18, .03), 0xff7043, rig, 0, -1.45, -1.68, 0);
+    sirens = [-1, 1].map(sx => rp(new THREE.SphereGeometry(.1, 16, 10), glow(0x5ef2ff), rig, sx * 1.6, -1.42, -3.4));
+    for (const sx of [-1, 1]) rp(tubeZ(.15, .15, .06).rotateX(Math.PI / 2), 0x8792a2, rig, sx * 1.6, -1.47, -3.4, 0);
   }
   tool = new THREE.Group(); tool.position.set(.5, -.62, -1.55); tool.scale.setScalar(.6); rig.add(tool);
-  const tube = (c, z, r1, r2, len) => mesh(new THREE.CylinderGeometry(r1, r2, len, 10).rotateX(Math.PI / 2), c, 0, 0, z, tool, false);
-  if (TH.id === 'fire') { tube(0xd4a017, .25, .06, .11, .7); tube(0xc62828, -.16, .13, .13, .32); }
-  else if (TH.id === 'dino') { tube(0x5d8a3a, .2, .12, .12, .8); tube(0x8a5a35, -.3, .1, .1, .3); sp(tool, 0xe63946, 0, 0, .62, .1); sp(tool, 0x3fa34d, .12, .12, .5, .14, .05, .22); }
-  else { bx(tool, 0xeceff1, 0, 0, .05, .22, .22, .8, false); sp(tool, ownBasic(0x5ef2ff), 0, 0, .5, .1, .1, .14); bx(tool, 0xff7043, 0, .16, -.1, .04, .14, .3, false); }
-  bx(tool, 0x455a64, 0, -.17, -.1, .08, .26, .12, false);
+  const L = .02;
+  if (TH.id === 'fire') {   // hose nozzle: red grip, brass barrel with rings, dark tip
+    rp(tubeZ(.13, .13, .36), 0xd62f2f, tool, 0, 0, -.16, L);
+    for (const z of [-.28, -.04]) rp(new THREE.TorusGeometry(.135, .025, 8, 20), 0x8a1f1f, tool, 0, 0, z, 0);
+    rp(tubeZ(.07, .115, .62), 0xf2b632, tool, 0, 0, .3, L);
+    for (const z of [.12, .36]) rp(new THREE.TorusGeometry(.1, .022, 8, 20), 0xc98b12, tool, 0, 0, z, 0);
+    rp(tubeZ(.085, .07, .08), 0x3a3f4a, tool, 0, 0, .62, L);
+  } else if (TH.id === 'dino') {   // bamboo berry popper with a leaf and a berry ready to go
+    rp(tubeZ(.12, .12, .82), 0x6fae45, tool, 0, 0, .18, L);
+    for (const z of [-.05, .28, .55]) rp(new THREE.TorusGeometry(.125, .03, 8, 20), 0x4e8a30, tool, 0, 0, z, 0);
+    rp(tubeZ(.11, .11, .3), 0x9a6638, tool, 0, 0, -.32, L);
+    rp(new THREE.SphereGeometry(.11, 16, 12), 0xe63946, tool, 0, 0, .64, L);
+    const leaf = rp(new THREE.SphereGeometry(1, 12, 8), 0x3fa34d, tool, .14, .12, .42, L); leaf.scale.set(.14, .04, .24); leaf.rotation.z = -.5;
+  } else {   // ray gun: rounded white body, cyan glow orb, orange fins
+    rp(roundBox(.26, .24, .62, .08), 0xf2f4f8, tool, 0, 0, .02, L);
+    rp(tubeZ(.07, .1, .22), 0xb7c3d0, tool, 0, 0, .42, L);
+    for (const z of [.36, .48]) rp(new THREE.TorusGeometry(.095, .02, 8, 20), 0xff7043, tool, 0, 0, z, 0);
+    rp(new THREE.SphereGeometry(.1, 16, 12), glow(0x5ef2ff), tool, 0, 0, .58, L);
+    for (const sx of [-1, 1]) { const f = rp(roundBox(.03, .16, .22, .01), 0xff7043, tool, sx * .14, .1, -.16, L); f.rotation.z = sx * -.5; }
+  }
+  const grip = rp(roundBox(.1, .3, .14, .04), 0x4a5568, tool, 0, -.2, -.12, L); grip.rotation.x = -.25;
   riders = new THREE.Group(); rig.add(riders);
 }
 
@@ -1020,7 +1051,7 @@ function saveBest(i, s) { const a = BEST[TH.id] || [0, 0, 0]; if (s > a[i]) { a[
 
 // ===== Game state =====
 const G = { scene: 'menu', mode: 'drive', lvl: 0, u: .02, stop: 0, wait: 0, t: 0, score: 0, lvStart: 0, combo: 0, comboT: 0, tank: 1, empty: false,
-  superT: 0, rainT: 0, saved: 0, out: 0, stopT: 0, clearT: 0, shake: 0, itemT: 0, hissT: 0, shotT: 0, look: V(0, 2, -20), final: false,
+  superT: 0, rainT: 0, saved: 0, out: 0, stopT: 0, clearT: 0, shake: 0, itemT: 0, hissT: 0, shotT: 0, look: V(0, 2, -20), final: false, holdF: null, hornT: 0,
   run: null, fires: [], pets: [], embers: [], items: [], leavers: [], shots: [], boss: null,
   queue: 0, qcap: 0, throwT: 0, hp: 5, dizzy: 0, crits: 0, stopHurt: 0, critPopT: 0 };
 const MAXHP = 5;
@@ -1269,7 +1300,7 @@ function collect(it) {
 function startTheme(th) { TH = th; G.run = { score: 0, saved: 0, out: 0, crits: 0, stars: [] }; G.score = 0; startLevel(0); }
 function startLevel(i) {
   clearDynamic(); G.lvl = i; buildLevel(TH, i); buildRig();
-  Object.assign(G, { scene: 'play', mode: 'drive', u: 0, stop: 0, wait: 2, tank: 1, empty: false, superT: 0, rainT: 0, saved: 0, out: 0, lvStart: G.score, combo: 0, comboT: 0, hp: MAXHP, dizzy: 0, crits: 0 });
+  Object.assign(G, { scene: 'play', mode: 'drive', u: 0, stop: 0, wait: 2, tank: 1, empty: false, superT: 0, rainT: 0, saved: 0, out: 0, lvStart: G.score, combo: 0, comboT: 0, hp: MAXHP, dizzy: 0, crits: 0, holdF: null, hornT: 0 });
   setHearts(); $('left').hidden = true;
   projCols = TH.proj.cols.map(C);
   G.look.copy(frameAt(.05).p).setY(2.4);
@@ -1357,6 +1388,7 @@ function update(dt) {
   const bossLook = BC.clone().setY(TH.target === 'dino' ? 3.8 : TH.target === 'rock' ? 5.5 : 4.6);
   let want;
   if (mode === 'fight') want = STOPS[G.stop].F.clone().setY(LV.lookY);
+  else if (mode === 'drive' && G.holdF && G.scene === 'play') want = G.holdF;   // linger on the stop you just cleared
   else if (mode === 'boss' || mode === 'clear') want = bossLook;
   else {
     want = frameAt(G.u + 14 / LEN).p.setY(2.4);
@@ -1389,7 +1421,9 @@ function update(dt) {
 function play(dt) {
   // --- rail movement ---
   if (G.mode === 'drive') {
+    if (G.hornT > 0 && (G.hornT -= dt) <= 0) TH.snd.horn();
     if (G.wait > 0) G.wait -= dt;
+    else if (G.holdF) G.holdF = null;
     else {
       const tu = G.stop < STOPS.length ? STOPS[G.stop].u : BOSS_U, rem = (tu - G.u) * LEN;
       G.u += Math.min(16, rem * 1.8 + 3) * dt / LEN;
@@ -1403,7 +1437,7 @@ function play(dt) {
       G.score += bonus + perfect;
       banner(TH.clearWord, [perfect && 'Perfect! +500', bonus && `Speed +${bonus}`].filter(Boolean).join(' · ') || 'Next stop!', 1.6);
       G.items.forEach(removeObj); G.items = [];
-      G.mode = 'drive'; G.stop++; G.wait = 1.1; TH.snd.horn();
+      G.holdF = STOPS[G.stop].F.clone().setY(LV.lookY); G.mode = 'drive'; G.stop++; G.wait = 2.4; G.hornT = 1.6;
     }
   } else if (G.mode === 'clear') { G.clearT += dt; if (G.clearT > 3.5 && !G.pets.length) return levelDone(); }
 
