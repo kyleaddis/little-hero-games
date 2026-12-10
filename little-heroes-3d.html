@@ -40,6 +40,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#2a1240;color:var(--in
 .tank b{position:absolute;left:0;right:0;bottom:0;background:var(--acc)}
 .tank.empty{animation:blink .4s steps(2) infinite}
 #chip{font-size:14px;color:var(--plum);background:var(--sun);padding:4px 10px;border-radius:99px;margin-bottom:4px;white-space:nowrap}
+#musicBtn{position:fixed;right:16px;bottom:72px;z-index:30;width:48px;height:44px;font:20px sans-serif;color:#fff;background:rgba(42,18,64,.8);border:2px solid #fff;border-radius:12px;cursor:pointer}
+#musicBtn.off{opacity:.5;text-decoration:line-through}
 #menuBtn{position:absolute;right:16px;bottom:16px;pointer-events:auto;font:14px Bungee,sans-serif;color:#fff;background:rgba(42,18,64,.8);border:2px solid #fff;border-radius:12px;padding:10px 14px;min-height:44px;cursor:pointer}
 #banner{position:fixed;left:0;right:0;top:32%;padding:0 16px;text-align:center;pointer-events:none;opacity:0;font-family:Bungee,sans-serif}
 #banner.on{opacity:1;animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
@@ -113,6 +115,7 @@ h1 em{font-style:normal;color:var(--fire)}
   <div class="bl"><div class="tank" id="tankBox"><b id="tank"></b></div><div><div id="chip" hidden></div><div class="lbl ol" id="ammoL">Water</div></div></div>
   <button id="menuBtn" type="button">Menu</button>
 </div>
+<button id="musicBtn" type="button" aria-pressed="true" aria-label="Music">&#9835;</button>
 <div id="hurt"></div><div id="splat"></div>
 <div id="fx"></div>
 <div id="banner" class="ol"><div id="bt"></div><div id="bs"></div></div>
@@ -188,6 +191,102 @@ function petSound(type) {
 }
 const babySound = () => { tone(1100, .1, 'sine', .13, 1600); tone(1300, .12, 'sine', .13, 1900, .13); };
 const alienSound = () => { tone(700, .12, 'sine', .12, 1400); tone(1400, .12, 'sine', .12, 700, .13); tone(1000, .1, 'sine', .1, 1600, .26); };
+
+// ===== Music: a tiny step sequencer, one original tune per world =====
+// Melodies are eighth notes over 8 bars ('-' holds the previous note, '.' is a rest).
+const SONGS = {
+  fire: {   // bright and bouncy, C major
+    bpm: 128, chords: ['C', 'G', 'Am', 'F', 'C', 'G', 'Am', 'F'],
+    mel: 'E5 G5 C6 G5 E5 - D5 E5  D5 G5 B5 G5 D5 - C5 D5  C5 E5 A5 E5 C5 - B4 C5  A4 C5 F5 A5 G5 - - -  ' +
+         'G5 - E5 G5 C6 - B5 A5  B5 - G5 B5 D6 - C6 B5  A5 - E5 A5 C6 - B5 A5  G5 F5 E5 D5 C5 - - .',
+    lead: 'square', leadVol: .045, cut: 2600, bass: 'triangle', stab: true,
+    drums: { kick: [0, 8], snare: [4, 12], hat: [2, 6, 10, 14] }, bossDrums: { kick: [0, 4, 8, 12], snare: [4, 12], hat: [0, 2, 4, 6, 8, 10, 12, 14] },
+  },
+  dino: {   // jungle marimba, F major
+    bpm: 112, chords: ['F', 'Dm', 'Bb', 'C', 'F', 'Dm', 'Bb', 'C'],
+    mel: 'F5 A5 C6 A5 G5 F5 D5 F5  D5 F5 A5 F5 G5 - F5 D5  D5 F5 A#5 D6 C6 A5 G5 F5  E5 G5 C6 G5 E5 - - .  ' +
+         'C6 - A5 C6 D6 C6 A5 G5  F5 - D5 F5 A5 G5 F5 D5  F5 G5 A5 A#5 C6 - A5 .  G5 E5 D5 E5 F5 - - .',
+    lead: 'marimba', leadVol: .11, bass: 'sine', stab: false,
+    drums: { kick: [0, 8], bongo: [2, 6, 10, 14], shaker: [1, 3, 5, 7, 9, 11, 13, 15] }, bossDrums: { kick: [0, 4, 8, 12], bongo: [2, 3, 6, 10, 11, 14], shaker: [1, 3, 5, 7, 9, 11, 13, 15] },
+  },
+  space: {   // dreamy and floaty, A minor
+    bpm: 96, chords: ['Am', 'F', 'C', 'G', 'Am', 'F', 'C', 'G'],
+    mel: 'E5 - - A5 - - G5 E5  F5 - - C6 - - A5 F5  G5 - - E5 - - D5 C5  D5 - - B4 - - - .  ' +
+         'A5 - C6 - B5 - A5 -  C6 - A5 - F5 - - .  E5 - G5 - C6 - B5 -  B5 - - - D6 - - .',
+    lead: 'triangle', leadVol: .07, bass: 'triangle', arp: true, vib: true,
+    drums: { kick: [0, 10], shaker: [4, 12] }, bossDrums: { kick: [0, 4, 8, 12], snare: [4, 12], shaker: [2, 6, 10, 14] },
+  },
+};
+const NOTE = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
+const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+const midi = s => { const m = s.match(/^([A-G][#b]?)(\d)$/); return 12 * (+m[2] + 1) + NOTE[m[1]]; };
+const chordOf = c => { const minor = c.endsWith('m'), r = NOTE[minor ? c.slice(0, -1) : c]; return [r, r + (minor ? 3 : 4), r + 7]; };
+const Music = (() => {
+  let gain = null, timer = null, song = null, songId = null, mode = 'off', step = 0, nextT = 0, notes = [];
+  let on = true; try { on = localStorage.getItem('lh3d-music') !== 'off'; } catch (e) {}
+  function voice(type, f, t, dur, vol, opt = {}) {
+    const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+    if (opt.vib) { const l = AC.createOscillator(), lg = AC.createGain(); l.frequency.value = 5.5; lg.gain.value = f * .012; l.connect(lg); lg.connect(o.frequency); l.start(t); l.stop(t + dur + .3); }
+    let out = g;
+    if (opt.cut) { const fl = AC.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = opt.cut; g.connect(fl); out = fl; }
+    const a = opt.pad ? Math.min(.12, dur * .3) : .008;
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + a);
+    if (opt.pad) { g.gain.setValueAtTime(vol, t + Math.max(a, dur - .08)); g.gain.exponentialRampToValueAtTime(.0001, t + dur + .15); }
+    else g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g); out.connect(gain); o.start(t); o.stop(t + dur + .3);
+  }
+  function hit(kind, t, k) {
+    if (kind === 'kick') { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + .12); g.gain.setValueAtTime(.32 * k, t); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g); g.connect(gain); o.start(t); o.stop(t + .2); return; }
+    if (kind === 'bongo') { const f = Math.random() < .5 ? 330 : 440; const o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * .7, t + .08); g.gain.setValueAtTime(.12 * k, t); g.gain.exponentialRampToValueAtTime(.0001, t + .1); o.connect(g); g.connect(gain); o.start(t); o.stop(t + .12); return; }
+    const s = AC.createBufferSource(); s.buffer = AC.noise; const f = AC.createBiquadFilter(), g = AC.createGain();
+    const [type, fr, vol, dur] = { snare: ['highpass', 1400, .1, .12], hat: ['highpass', 7000, .045, .04], shaker: ['highpass', 5000, .03, .05] }[kind];
+    f.type = type; f.frequency.value = fr; g.gain.setValueAtTime(vol * k, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(gain); s.start(t, Math.random()); s.stop(t + dur + .02);
+  }
+  function play16(t) {   // schedule one sixteenth-note step
+    const S = song, sp = 60 / S.bpm / 4 * (mode === 'boss' ? .9 : 1), bar = Math.floor(step / 16), s16 = step % 16;
+    const ch = chordOf(S.chords[bar % S.chords.length]), calmMode = mode === 'menu';
+    // lead
+    if (!calmMode || bar % 2 === 0) if (s16 % 2 === 0) {
+      const i = (bar * 8 + s16 / 2) % notes.length, tok = notes[i];
+      if (tok !== '-' && tok !== '.') {
+        let len = 1; while (notes[(i + len) % notes.length] === '-') len++;
+        const f = hz(midi(tok)), d = len * sp * 2 * .92, v = S.leadVol * (calmMode ? .6 : 1);
+        if (S.lead === 'marimba') { voice('sine', f, t, Math.min(d, .45), v); voice('sine', f * 4, t, .08, v * .25); }
+        else voice(S.lead, f, t, d, v, { cut: S.cut, vib: S.vib, pad: S.lead === 'triangle' });
+      }
+    }
+    // bass on the beat
+    if (s16 % 8 === 0 || (mode === 'boss' && s16 % 4 === 2)) voice(S.bass, hz(36 + ch[0]), t, sp * (mode === 'boss' ? 1.8 : 3.6), calmMode ? .07 : .11);
+    // chords: offbeat stabs, a soft arpeggio, or marimba rolls
+    if (S.stab && s16 % 4 === 2 && !calmMode) ch.forEach(n => voice('square', hz(60 + n), t, sp * .8, .012, { cut: 1800 }));
+    if (S.arp) voice('sine', hz(72 + ch[s16 % 3] + (s16 % 6 > 2 ? 12 : 0)), t, sp * 1.6, calmMode ? .015 : .022);
+    if (S.lead === 'marimba' && s16 % 4 === 0) ch.forEach((n, j) => voice('sine', hz(60 + n), t + j * .02, .3, .025));
+    // drums
+    if (!calmMode) { const D = mode === 'boss' ? S.bossDrums : S.drums; for (const k in D) if (D[k].includes(s16)) hit(k, t, 1); }
+    step = (step + 1) % (16 * S.chords.length);
+    return sp;
+  }
+  function tick() {
+    if (!AC || !song || mode === 'off') return;
+    if (nextT < AC.currentTime - .25) nextT = AC.currentTime;   // came back from a stall: don't burst
+    while (nextT < AC.currentTime + .15) nextT += play16(Math.max(nextT, AC.currentTime));
+  }
+  function apply() {
+    if (!AC) return;
+    if (!gain) { gain = AC.createGain(); gain.gain.value = 0; gain.connect(master); }
+    const want = on && mode !== 'off' && song ? (mode === 'menu' ? .55 : 1) : 0;
+    gain.gain.setTargetAtTime(want * .9, AC.currentTime, .3);
+    if (want && !timer) { nextT = AC.currentTime + .05; timer = setInterval(tick, 25); }
+    if (!want && timer) setTimeout(() => { if (!(on && mode !== 'off')) { clearInterval(timer); timer = null; } }, 900);
+  }
+  return {
+    play(id, m = 'play') { if (id !== songId) { songId = id; song = SONGS[id]; notes = song.mel.trim().split(/\s+/); step = 0; } mode = m; apply(); },
+    mode(m) { if (mode !== m) { mode = m; apply(); } },
+    toggle() { on = !on; try { localStorage.setItem('lh3d-music', on ? 'on' : 'off'); } catch (e) {} apply(); return on; },
+    get on() { return on; },
+  };
+})();
 
 // ===== Renderer / scene =====
 const R = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true });
@@ -892,7 +991,7 @@ function buildLevel(th, li) {
   mesh(new THREE.PlaneGeometry(1000, 1000).rotateX(-Math.PI / 2), LV.ground, mid.x, 0, mid.z).castShadow = false;
   ribbon(-5.2, 5.2, .02, LV.edge); ribbon(-4, 4, .05, LV.road);
   if (LV.dash) for (let d = 3; d < LEN; d += 5) { const { p, t } = frameAt(d / LEN); bx(world, LV.dash, p.x, .07, p.z, .28, .02, 2.2, false).rotation.y = Math.atan2(t.x, t.z); }
-  STOPS.forEach(setPiece); buildEvent();
+  STOPS.forEach(setPiece); buildEvent(li);
   // boss arena: plaza, backdrop and a lookout where the last critter waits
   cy(world, LV.plaza, BC.x, .06, BC.z, 19, .1, false, new THREE.CylinderGeometry(1, 1, 1, 36));
   const back = BC.clone().addScaledVector(END.t, 18), K = LV.kind;
@@ -1258,12 +1357,22 @@ function makeItem(type) {   // cartoon power-up bubble: glossy shell, ink rim, a
   return g;
 }
 
-// ===== Mid-level event: a big hazard lobs blobs at you until you cool it down =====
+// ===== Mid-level events: one per level, three kinds =====
+//  cool:     a big hazard lobs blobs at you until you spray it out
+//  cross:    things fly across the sky; hit enough of them
+//  incoming: things roll or fall toward the vehicle; stop them before they reach you
 const EVENTS = {
-  fire: { name: 'Bonfire', title: 'Bonfire blaze!', sub: 'Put out the giant bonfire!', done: 'Bonfire out!', blob: 0xff8a1c },
-  dino: { name: 'Volcano', title: 'Volcano erupting!', sub: 'Cool the lava!', done: 'Volcano cooled!', blob: 0xff6a1a },
-  space: { name: 'Geyser', title: 'Plasma geyser!', sub: 'Plug the space geyser!', done: 'Geyser plugged!', blob: 0xc77dff },
+  bonfire:    { kind: 'cool', name: 'Bonfire', title: 'Bonfire blaze!', sub: 'Put out the giant bonfire!', done: 'Bonfire out!', blob: 0xff8a1c },
+  volcano:    { kind: 'cool', name: 'Volcano', title: 'Volcano erupting!', sub: 'Cool the lava!', done: 'Volcano cooled!', blob: 0xff6a1a },
+  geyser:     { kind: 'cool', name: 'Geyser', title: 'Plasma geyser!', sub: 'Plug the space geyser!', done: 'Geyser plugged!', blob: 0xc77dff },
+  fireworks:  { kind: 'cross', name: 'Fireworks', title: 'Fireworks mix-up!', sub: 'Pop the runaway rockets!', done: 'Show saved!', word: 'Pop!', need: 10, hp: .22 },
+  pteros:     { kind: 'cross', name: 'Pteros', title: 'Hungry pterodactyls!', sub: 'Feed them as they fly by!', done: 'Pteros fed!', word: 'Yum!', need: 8, hp: .3 },
+  satellites: { kind: 'cross', name: 'Satellites', title: 'Runaway satellites!', sub: 'Zap them back on course!', done: 'Satellites fixed!', word: 'Fixed!', need: 8, hp: .3 },
+  barrels:    { kind: 'incoming', name: 'Barrels', title: 'Rolling barrels!', sub: 'Douse them before they reach you!', done: 'Barrels doused!', word: 'Doused!', need: 10, hp: .3 },
+  eggs:       { kind: 'incoming', name: 'Eggs', title: 'Egg avalanche!', sub: 'Stop the rolling eggs!', done: 'Eggs saved!', word: 'Hatched!', need: 8, hp: .35 },
+  meteors:    { kind: 'incoming', name: 'Meteors', title: 'Meteor shower!', sub: 'Blast the meteors!', done: 'Sky is clear!', word: 'Smashed!', need: 10, hp: .35 },
 };
+const EVENT_SETS = { fire: ['fireworks', 'bonfire', 'barrels'], dino: ['pteros', 'volcano', 'eggs'], space: ['satellites', 'geyser', 'meteors'] };
 let EV = null;
 function lavaBlob(col) {
   const g = new THREE.Group(); scene.add(g);
@@ -1273,87 +1382,246 @@ function lavaBlob(col) {
   halo(g, col, 2.6, 0);
   return g;
 }
-function buildEvent() {   // the hazard sits beside the road halfway through the level, asleep until you arrive
+// --- movers ---
+function makeRocket() {
+  const g = new THREE.Group(), body = new THREE.Group(); body.rotation.x = Math.PI / 2; g.add(body); scene.add(g);   // built along +Y, flies along +Z
+  const col = pick([0xe63946, 0x3a86ff, 0x8ac926, 0xff8fab, 0x9b5de5]);
+  part(CYL, toon(col), body, 0, 0, 0, [.28, 1.1, .28], .03);
+  part(CYL, toon(0xffffff), body, 0, .22, 0, [.29, .16, .29], 0);
+  part(NCONE, toon(0xffd23f), body, 0, .78, 0, [.29, .46, .29], .03);
+  for (let i = 0; i < 3; i++) { const f = part(BOX, toon(col), body, Math.sin(i * TAU / 3) * .3, -.45, Math.cos(i * TAU / 3) * .3, [.05, .38, .3], .02); f.rotation.y = i * TAU / 3; }
+  halo(body, 0xffb02e, 2.2, -.75);
+  g.userData.trail = 0xffb02e; return g;
+}
+function makePtero() {
+  const g = new THREE.Group(); scene.add(g);
+  const v = pick(DINO_VARIANTS), B = toon(v.body);
+  part(BALL, B, g, 0, 0, 0, [.5, .42, .75], .035);
+  part(BALL, toon(v.belly || 0xfff1cf), g, 0, -.14, .2, [.34, .26, .45], 0);
+  const head = new THREE.Group(); head.position.set(0, .3, .72); g.add(head);
+  part(BALL, B, head, 0, 0, 0, [.36, .32, .36], .035);
+  part(NCONE, toon(0xffc93a), head, 0, -.06, .48, [.11, .45, .09], .025).rotation.x = Math.PI / 2;
+  part(NCONE, B, head, 0, .2, -.35, [.09, .45, .07], .025).rotation.x = -1.1;
+  for (const sx of [-1, 1]) { glossyEye(head, sx * .17, .08, .24, .1, darker(v.body, .35)); blush(head, sx * .26, -.1, .22, .06); }
+  const wings = [-1, 1].map(sx => { const w = new THREE.Group(); w.position.set(sx * .35, .12, 0); g.add(w); part(BALL, B, w, sx * .85, 0, 0, [.95, .06, .42], .03); part(BALL, toon(darker(v.body, .8)), w, sx * 1.5, -.02, -.12, [.35, .05, .3], 0); return w; });
+  part(NCONE, B, g, 0, 0, -.85, [.12, .5, .08], .03).rotation.x = -Math.PI / 2;
+  g.userData.wings = wings; return g;
+}
+function makeSatellite() {
+  const g = new THREE.Group(); scene.add(g);
+  part(BOX, toon(0xffc93a), g, 0, 0, 0, [.8, .8, .8], .03);
+  for (const sx of [-1, 1]) { part(CYL, toon(0x9aa5b1), g, sx * .55, 0, 0, [.04, .3, .04], 0).rotation.z = Math.PI / 2; const p = part(BOX, toon(0x3a6ff7), g, sx * 1.25, 0, 0, [1.1, .05, .62], .025); for (let k = -1; k <= 1; k++) part(BOX, toon(0x9cc0ff), p, k * .33, .6, 0, [.02, .2, .95], 0); }
+  const dish = part(HEMI, toon(0xffffff), g, 0, .55, 0, [.38, .2, .38], .025); dish.rotation.x = Math.PI;
+  part(CAP, toon(0x9aa5b1), g, 0, .85, 0, [.025, .12, .025], 0);
+  g.userData.blink = part(BALL, ownBasic(0xff3b3b), g, 0, 1.02, 0, [.07, .07, .07], 0);
+  for (const sx of [-1, 1]) glossyEye(g, sx * .17, .08, .4, .11, 0x2a3a5a);
+  smile(g, -.15, .41, .06, 0x3a2a10);
+  return g;
+}
+function makeBarrel() {
+  const g = new THREE.Group(), roll = new THREE.Group(); g.add(roll); scene.add(g);
+  const col = pick([0xd35400, 0x2e86de, 0xc0392b]);
+  const b = part(CYL, toon(col), roll, 0, 0, 0, [.62, 1.5, .62], .035); b.rotation.z = Math.PI / 2;
+  for (const x of [-.45, .45]) part(CYL, toon(0x5a5a68), roll, x, 0, 0, [.64, .1, .64], 0).rotation.z = Math.PI / 2;
+  part(CYL, toon(0xffd23f), roll, 0, 0, 0, [.63, .3, .63], 0).rotation.z = Math.PI / 2;
+  const f = makeFlame(false); scene.remove(f); g.add(f); f.position.y = .5;
+  g.userData.roll = roll; g.userData.flame = f; g.userData.r = .62; return g;
+}
+function makeRollEgg() {
+  const g = new THREE.Group(), roll = new THREE.Group(); g.add(roll); scene.add(g);
+  const e = makeEgg(); scene.remove(e); roll.add(e); e.scale.setScalar(1.45); e.rotation.z = Math.PI / 2;
+  for (const sx of [-1, 1]) glossyEye(g, sx * .22, .25, .7, .13, 0x3a2a10);
+  g.userData.roll = roll; g.userData.r = .75; return g;
+}
+function makeMeteor() {
+  const g = makeRock(pick(ROCK_VARIANTS), true); halo(g, 0xff7a1a, 3.4, 0); g.userData.trail = 0xff9a1f; return g;
+}
+// --- the set piece the event happens at ---
+function buildEvent(li) {   // sits beside the road halfway through the level, waiting until you arrive
   EV = null;
   if (STOPS.length < 3) return;
+  const id = EVENT_SETS[TH.id][li] || EVENT_SETS[TH.id][0], cfg = EVENTS[id];
   const i = Math.floor((STOPS.length - 1) / 2), u = (STOPS[i].u + STOPS[i + 1].u) / 2, f = frameAt(u), side = -STOPS[i].side;
-  const F = f.p.clone().addScaledVector(f.n, side * 23).addScaledVector(f.t, 7), g = grp(F.x, F.z), cfg = EVENTS[TH.id];
-  const E = { cfg, u, after: i, F, g, t: 0, hit: 0, spitT: 2, hp: 1, max: 1, done: false, item: false, r: 3.2 };
-  if (TH.id === 'dino') {
+  const F = f.p.clone().addScaledVector(f.n, side * 23).addScaledVector(f.t, 7), g = grp(F.x, F.z);
+  const E = { id, cfg, kind: cfg.kind, u, after: i, F, g, f, side, t: 0, hit: 0, spitT: 2, spawnT: 1.2, hp: 1, max: 1, hits: 0, movers: [], dir: 1, done: false, item: false, r: 3.2 };
+  E.road = f.p.clone();
+  if (id === 'volcano') {
     const pts = [[7.2, 0], [6.4, 1], [4.8, 2.8], [3.4, 4.6], [2.5, 5.8], [2.1, 6.15], [1.7, 5.75], [.01, 5.65]].map(([x, y]) => new THREE.Vector2(x, y));
     part(new THREE.LatheGeometry(pts, 32), toon(0x8a5a3c), g, 0, 0, 0, [1, 1, 1], 0);
     E.lava = part(new THREE.CircleGeometry(1.8, 24).rotateX(-Math.PI / 2), ownBasic(0xff7a1a), g, 0, 5.78, 0, [1, 1, 1], 0);
     E.drips = [0, 1.7, 3.6, 5].map(a => part(BALL, ownBasic(0xff8a1c), g, Math.sin(a) * 2.75, 4.9, Math.cos(a) * 2.75, [.32, .85, .32], 0));
     E.glow = halo(g, 0xff7a1a, 6, 6.2); g.scale.setScalar(1.35); E.top = F.clone().setY(8.4); E.c = F.clone().setY(7); E.r = 4;
-  } else if (TH.id === 'fire') {
+  } else if (id === 'bonfire') {
     for (let k = 0; k < 9; k++) { const a = k / 9 * TAU; part(BALL, toon(0x9a9a9a), g, Math.cos(a) * 2.6, .3, Math.sin(a) * 2.6, [.62, .45, .55], 0); }
     E.logs = [0, 1, 2, 3].map(k => { const l = part(CYL, toon(0x7b4b2a), g, 0, .5 + k * .08, 0, [.32, 4, .32], 0); l.rotation.set(0, k * Math.PI / 4, Math.PI / 2); return l; });
     E.flame = makeFlame(true, FLAME_VARIANTS[0]); g.add(E.flame); E.flame.position.set(0, .7, 0);
     g.scale.setScalar(1.25); E.top = F.clone().setY(6.2); E.c = F.clone().setY(4.8); E.r = 3.6;
-  } else {
+  } else if (id === 'geyser') {
     part(ROCK_GEOS[0], toon(pick(LV.hill)), g, 0, .6, 0, [5, 2.3, 5], 0);
     part(CYL, toon(0x5a5470), g, 0, 2.7, 0, [1.8, .6, 1.8], 0);
     E.lava = part(BALL, ownBasic(0xc77dff), g, 0, 3.1, 0, [1.4, .85, 1.4], 0);
     E.glow = halo(g, 0xc77dff, 8, 3.5);
     for (let k = 0; k < 3; k++) { const a = k / 3 * TAU + .5; crystal(F.x + Math.cos(a) * 5.5, F.z + Math.sin(a) * 5.5, rand(.7, 1)); }
     g.scale.setScalar(1.3); E.top = F.clone().setY(4.7); E.c = F.clone().setY(3.9); E.r = 3.6;
+  } else if (id === 'fireworks') {   // a fireworks shop, rockets poking out of crates out front
+    const b = house(8, 5.5, 6, 0xff8fab, 0x8e44ad); facing(b.g, F, E.road);
+    for (const k of [-2.6, 0, 2.6]) { const c = new THREE.Group(); c.position.set(k, 0, 4); b.g.add(c); part(BOX, toon(0xa0643a), c, 0, .5, 0, [1.4, 1, 1], 0);
+      for (const x of [-.35, 0, .35]) { const r = part(CYL, toon(pick([0xe63946, 0x3a86ff, 0xffd23f])), c, x, 1.3, 0, [.12, .8, .12], 0); r.rotation.z = x * .6; } }
+    E.top = F.clone().setY(6.5); E.look = F.clone().setY(7);
+  } else if (id === 'pteros') {   // a tall rock with a nest on top
+    const r = part(CYL6, toon(0x8d8d8d), g, 0, 4, 0, [2.6, 8, 2.6], 0); r.rotation.y = .3;
+    const n = part(TORUS, toon(0x8a5a35), g, 0, 8.2, 0, [2.2, 2.2, 2.6], 0); n.rotation.x = Math.PI / 2;
+    E.look = F.clone().setY(7);
+  } else if (id === 'satellites') {   // a radar station
+    part(CYL, toon(0xb7c3d0), g, 0, 1.2, 0, [1.4, 2.4, 1.4], 0);
+    const d = part(HEMI, toon(0xffffff), g, 0, 3.4, 0, [2.4, 1.1, 2.4], 0); d.rotation.x = Math.PI - .7;
+    part(CAP, toon(0x8792a2), g, 0, 4.2, .6, [.06, .5, .06], 0);
+    E.look = F.clone().setY(7);
+  } else if (id === 'barrels') {   // a stack of barrels they roll off
+    for (const [x, y] of [[-1.3, .7], [0, .7], [1.3, .7], [-.65, 1.95], [.65, 1.95], [0, 3.2]]) part(CYL, toon(pick([0xd35400, 0x2e86de, 0xc0392b])), g, x, y, 0, [.62, 1.4, .62], 0).rotation.x = Math.PI / 2;
+    E.look = F.clone().lerp(E.road, .3).setY(2.4);
+  } else if (id === 'eggs') {   // a giant nest full of eggs
+    const n = part(TORUS, toon(0x8a5a35), g, 0, .9, 0, [3.4, 3.4, 3.2], 0); n.rotation.x = Math.PI / 2;
+    part(CYL, toon(0x6d4a2a), g, 0, .3, 0, [3.2, .6, 3.2], 0);
+    for (const [x, z] of [[-1, -.5], [1, -.3], [0, .8]]) { const e = makeEgg(); scene.remove(e); g.add(e); e.position.set(x, 1.4, z); e.scale.setScalar(1.5); }
+    E.look = F.clone().lerp(E.road, .3).setY(2.4);
+  } else {   // meteors: a big crater they've been landing in
+    crater(F.x, F.z, 6, LV.ground);
+    for (let k = 0; k < 4; k++) part(ROCK_GEOS[k % 3], toon(pick(LV.hill)), g, rand(-4, 4), .5, rand(-3, 3), [1, .7, 1].map(s => s * rand(.8, 1.3)), 0);
+    E.look = F.clone().lerp(E.road, .3).setY(3);
   }
-  E.look = E.c.clone().setY(Math.max(LV.lookY, E.c.y - 1));
+  if (E.kind === 'cool') E.look = E.c.clone().setY(Math.max(LV.lookY, E.c.y - 1));
   EV = E;
 }
 function startEvent() {
-  const E = EV; G.mode = 'event'; E.t = 0; E.spitT = 1.6; E.hp = E.max = 7 + G.lvl * 2.5; G.stopHurt = 0; G.stopT = 0;
+  const E = EV; G.mode = 'event'; E.t = 0; E.spitT = 1.6; E.spawnT = 1.2; E.hits = 0; G.stopHurt = 0; G.stopT = 0;
+  if (E.kind === 'cool') E.hp = E.max = 7 + G.lvl * 2.5;
   banner(E.cfg.title, E.cfg.sub, 1.8); G.shake = .6; TH.snd.boss(); noise(.8, .3, 'lowpass', 300);
-  $('bossname').textContent = E.cfg.name; $('bossbar').hidden = false;
+  $('bossname').textContent = E.cfg.name; $('bossbar').hidden = false; Music.mode('boss');
+}
+function spawnMover(E) {
+  const { F, f, side } = E, cfg = E.cfg, n = f.n.clone().multiplyScalar(side), t = f.t;
+  let g, a, b, T, arc;
+  if (E.kind === 'cross') {
+    E.dir = -E.dir; const d = E.dir;
+    if (E.id === 'fireworks') { g = makeRocket(); a = E.top.clone().addScaledVector(t, rand(-3, 3)); b = F.clone().addScaledVector(t, d * rand(16, 22)).addScaledVector(n, -rand(0, 6)).setY(rand(3, 7)); T = rand(3, 3.6); arc = rand(7, 10); }
+    else { g = E.id === 'pteros' ? makePtero() : makeSatellite();
+      a = F.clone().addScaledVector(t, -d * 22).addScaledVector(n, -rand(0, 7)).setY(rand(6, 10)); b = F.clone().addScaledVector(t, d * 22).addScaledVector(n, -rand(0, 7)).setY(rand(6, 10));
+      T = rand(4.6, 6) - G.lvl * .3; arc = rand(1, 3); }
+  } else {
+    if (E.id === 'meteors') { g = makeMeteor(); a = F.clone().addScaledVector(n, 25).addScaledVector(t, rand(-12, 12)).setY(30); T = rand(3, 3.6) - G.lvl * .2; arc = 0; }
+    else { g = E.id === 'barrels' ? makeBarrel() : makeRollEgg(); a = F.clone().addScaledVector(n, -2.5).addScaledVector(t, rand(-4, 4)).setY(g.userData.r); T = rand(3.4, 4) - G.lvl * .2; arc = 0; }
+    b = E.road.clone().addScaledVector(n, 2.6).addScaledVector(t, rand(-1.5, 1.5)).setY(E.id === 'meteors' ? 1.4 : g.userData.r);
+  }
+  g.position.copy(a);
+  E.movers.push({ g, mover: true, a, b, T, arc, t: 0, hp: cfg.hp, r: E.id === 'pteros' ? 1.5 : 1.3, done: false });
+}
+function moverPos(m, k, out) { return out.lerpVectors(m.a, m.b, k).setY(out.y + Math.sin(k * Math.PI) * m.arc); }
+const mp = V();
+function moverHit(m) {   // shot down: a little celebration, then it leaves
+  const E = EV, p = m.g.position.clone(); m.done = true; m.dt = 0; E.hits++;
+  G.combo = G.comboT > 0 ? Math.min(8, G.combo + 1) : 1; G.comboT = 2.5;
+  addScore(150 * G.combo, p, 'small'); pop3(p.clone().setY(p.y + 1), E.cfg.word, 'pet', .9); sndPop();
+  if (E.id === 'fireworks') { sparkle(p, 50, 11, ['#ff5a5f', '#ffd23f', '#5ef2ff', '#7be86a', '#ff7af6', '#ffffff'].map(C)); [880, 1175, 1568].forEach((q, i) => tone(q, .1, 'triangle', .08, q * 1.3, i * .05)); noise(.4, .15, 'highpass', 4000, .05); removeObj(m); }
+  else if (E.id === 'pteros') { hearts(p, 8); munch(); }
+  else if (E.id === 'satellites') { sparkle(p, 20, 6, projCols); tone(900, .2, 'sine', .1, 1800); }
+  else if (E.id === 'barrels') { steam(p, 16, 1); m.g.userData.flame.visible = false; }
+  else if (E.id === 'eggs') { burst(p, 14, 4, 0xfffaf0); hearts(p, 6); babySound(); }
+  else { burst(p, 26, 7, 0x9e9ea8, 8); sparkle(p, 16, 7, projCols); removeObj(m); }
+}
+function moversStep(dt) {
+  const E = EV;
+  for (const m of E.movers) {
+    if (m.gone) continue;
+    if (m.done) {   // the "thank you" exit
+      m.dt += dt; const u = m.g.userData;
+      if (E.id === 'pteros' || E.id === 'satellites') { m.g.position.y += dt * 9; if (u.wings) u.wings.forEach((w, i) => w.rotation.z = (i ? -1 : 1) * Math.sin(G.t * 30) * .6); }
+      else m.g.scale.multiplyScalar(Math.max(0, 1 - dt * 3));
+      if (m.dt > 1 || E.id === 'fireworks' || E.id === 'meteors') { m.gone = true; if (m.g.parent) removeObj(m); }
+      continue;
+    }
+    m.t += dt; const k = Math.min(1, m.t / m.T); moverPos(m, k, mp);
+    const u = m.g.userData, step = mp.distanceTo(m.g.position);
+    if (E.id === 'fireworks' || E.id === 'meteors') { const nx = moverPos(m, Math.min(1, k + .02), V()); if (E.id === 'fireworks') m.g.lookAt(nx); else { m.g.rotation.x += dt * 3; } }
+    else if (u.wings) { m.g.lookAt(moverPos(m, Math.min(1, k + .02), V())); u.wings.forEach((w, i) => w.rotation.z = (i ? -1 : 1) * Math.sin(G.t * 9 + m.T) * .55); }
+    else if (u.blink) { m.g.rotation.y = yawTo(m.g) + Math.sin(G.t * 2 + m.T) * .3; m.g.rotation.z = Math.sin(G.t * 1.5 + m.T) * .2; u.blink.visible = Math.floor(G.t * 3) % 2 === 0; }
+    else if (u.roll) { const d = mp.clone().sub(m.g.position); if (d.lengthSq() > 1e-6) m.g.rotation.y = Math.atan2(d.x, d.z); u.roll.rotation.x += step / u.r; if (u.flame) animFlame(u.flame, G.t * 1.5, 0, .3), u.flame.rotation.y = yawTo(m.g) - m.g.rotation.y; }
+    m.g.position.copy(mp);
+    if (u.trail && Math.random() < .8) sparks.add(mp, rv(.6), .5, C(pick([u.trail, 0xffd23f])), 0, .4);
+    if (G.rainT > 0) m.hp -= dt * .9;
+    if (m.hp <= 0) { moverHit(m); continue; }
+    if (k >= 1) {
+      m.gone = true; removeObj(m);
+      if (E.kind === 'incoming') { burst(mp, 10, 4, E.id === 'eggs' ? 0xfffaf0 : 0x9e9ea8); hurt(); }
+      else { G.combo = 0; pop3(mp.clone().setY(mp.y + 1), 'Missed!', 'small', .7); }
+    }
+  }
+  E.movers = E.movers.filter(m => !m.gone);
 }
 function eventStep(dt) {
   const E = EV; E.t += dt; G.stopT += dt;
-  if (G.rainT > 0) { E.hp -= dt * .7; E.hit = .1; }
-  E.spitT -= dt;
-  if (E.spitT <= 0 && E.t > 1.5 && G.dizzy <= 0 && G.shots.length < 2 + (G.lvl ? 1 : 0)) {
-    E.spitT = rand(1.3, 2) - G.lvl * .2;
-    throwShot(E.top, TH.id === 'fire' ? null : lavaBlob(E.cfg.blob));
-    for (let k = 0; k < 14; k++) sparks.add(E.top, V(rand(-3, 3), rand(5, 10), rand(-3, 3)), rand(.5, 1), C(pick([E.cfg.blob, 0xffd23f, 0xffffff])), 9, .3);
-    G.shake = Math.max(G.shake, .2); noise(.35, .18, 'lowpass', 400);
+  if (E.kind === 'cool') {
+    if (G.rainT > 0) { E.hp -= dt * .7; E.hit = .1; }
+    E.spitT -= dt;
+    if (E.spitT <= 0 && E.t > 1.5 && G.dizzy <= 0 && G.shots.length < 2 + (G.lvl ? 1 : 0)) {
+      E.spitT = rand(1.3, 2) - G.lvl * .2;
+      throwShot(E.top, E.id === 'bonfire' ? null : lavaBlob(E.cfg.blob));
+      for (let k = 0; k < 14; k++) sparks.add(E.top, V(rand(-3, 3), rand(5, 10), rand(-3, 3)), rand(.5, 1), C(pick([E.cfg.blob, 0xffd23f, 0xffffff])), 9, .3);
+      G.shake = Math.max(G.shake, .2); noise(.35, .18, 'lowpass', 400);
+    }
+    $('bosshp').style.width = Math.max(0, E.hp / E.max * 100) + '%';
+    if (E.hp <= 0) return finishEvent();
+  } else {
+    const live = E.movers.filter(m => !m.done).length, cap = E.kind === 'cross' ? 4 : 3;
+    E.spawnT -= dt;
+    if (E.spawnT <= 0 && E.t > 1.2 && live < cap && E.hits + live < E.cfg.need && (E.kind === 'cross' || G.dizzy <= 0)) {
+      spawnMover(E); E.spawnT = E.kind === 'cross' ? rand(.8, 1.4) : rand(1.3, 2) - G.lvl * .15;
+      if (E.id === 'fireworks') noise(.3, .12, 'highpass', 2000); else if (E.id === 'meteors') tone(500, .6, 'sine', .06, 200);
+    }
+    moversStep(dt);
+    $('bosshp').style.width = Math.max(0, (1 - E.hits / E.cfg.need) * 100) + '%';
+    if (E.hits >= E.cfg.need) return finishEvent();
   }
-  if (!E.item && E.t > 5 && !G.items.length) { E.item = true; spawnItem('super', cam.position.clone().lerp(E.c, .45).setY(5.2)); }
-  $('bosshp').style.width = Math.max(0, E.hp / E.max * 100) + '%';
-  if (E.hp <= 0) finishEvent();
+  if (!E.item && E.t > 5 && !G.items.length) { E.item = true; spawnItem('super', cam.position.clone().lerp(E.kind === 'cool' ? E.c : E.F, .45).setY(5.2)); }
 }
 function finishEvent() {
   const E = EV, perfect = !G.stopHurt ? 500 : 0; E.done = true;
-  addScore(1000 + perfect, E.c, 'pet'); banner(E.cfg.done, perfect ? 'Perfect! +500' : 'Great job!', 1.8);
-  steam(E.c, 50, 3); sparkle(E.c, 50, 10); TH.snd.done(); sndFanfare();
+  const at = E.c || E.F.clone().setY(5);
+  addScore(1000 + perfect, at, 'pet'); banner(E.cfg.done, perfect ? 'Perfect! +500' : 'Great job!', 1.8);
+  steam(at, 30, 3); sparkle(at, 50, 10); TH.snd.done(); sndFanfare();
   G.shots.forEach(s => { sparkle(s.g.position, 6); removeObj(s); }); G.shots = [];
+  E.movers.forEach(m => { sparkle(m.g.position, 8); if (m.g.parent) removeObj(m); }); E.movers = [];
   G.items.forEach(removeObj); G.items = [];
   const cool = toon(0x6b6b6b);
   if (E.lava) { E.lava.material = cool; E.lava.scale.y = Math.min(E.lava.scale.y, 1); }
   if (E.drips) E.drips.forEach(d => d.material = cool);
   if (E.glow) E.g.remove(E.glow);
   if (E.flame) { E.g.remove(E.flame); disposeTree(E.flame); E.flame = null; E.logs.forEach(l => l.material = toon(0x3a3330)); }
-  $('bossbar').hidden = true;
+  $('bossbar').hidden = true; Music.mode('play');
   G.holdF = E.look.clone(); G.mode = 'drive'; G.wait = 2.4; G.hornT = 1.6;
 }
-function eventAnim(dt) {   // idle bubbling before and during the event
-  const E = EV; if (!E || E.done) return;
+function eventAnim(dt) {   // idle bubbling before and during the cool-down events
+  const E = EV; if (!E || E.done || E.kind !== 'cool') return;
   E.hit = Math.max(0, E.hit - dt); const k = G.mode === 'event' ? clamp(E.hp / E.max, 0, 1) : 1;
   if (E.flame) { animFlame(E.flame, G.t, E.hit, 2.6 * (.4 + .6 * k)); E.flame.rotation.y = yawTo(E.g); E.c.y = 1.25 * (.7 + 1.2 * 2.6 * (.4 + .6 * k)); }
-  if (E.lava) { const p = 1 + Math.sin(G.t * 5) * .06; E.lava.scale.set(p, TH.id === 'space' ? p * (.5 + .5 * k) : 1, p); E.lava.material.color.setHex(E.hit > 0 ? 0xffd0a0 : E.cfg.blob); }
+  if (E.lava) { const p = 1 + Math.sin(G.t * 5) * .06; E.lava.scale.set(p, E.id === 'geyser' ? p * (.5 + .5 * k) : 1, p); E.lava.material.color.setHex(E.hit > 0 ? 0xffd0a0 : E.cfg.blob); }
   if (E.drips) E.drips.forEach((d, i) => d.scale.y = .85 * (.3 + .7 * k) + Math.sin(G.t * 3 + i) * .05);
   if (Math.random() < dt * 8) sparks.add(E.top, V(rand(-1, 1), rand(2, 4), rand(-1, 1)), rand(.4, .8), C(pick([E.cfg.blob, 0xffd23f])), 3, .5);
 }
+
 function spawnItem(type, pos) { const it = { g: makeItem(type), type, base: pos.clone(), t: 0 }; it.g.position.copy(pos); G.items.push(it); tone(1200, .2, 'sine', .08, 1600); }
 function spawnBoss() {
   const B = { g: makeTarget(true, TH.target === 'flame' ? null : variantFor(LV.bossCol || 0xe0231b)), hp: LV.bossHp, max: LV.bossHp, t: 0, enter: 0, emberT: 3.5, hit: 0, pos: BC.clone() };
   B.g.position.copy(BC); B.g.scale.setScalar(.001); G.boss = B; G.itemT = 6;
   addCrit(LOOKP, TH.crit[2]);
   $('bossname').textContent = TH.bossName; $('bossbar').hidden = false; banner(TH.bossName + '!', TH.bossSub, 1.8); TH.snd.boss(); G.shake = .6;
-  BOSS_LIGHT.color.setHex(TH.id === 'space' ? 0xb48cff : 0xff7a2a);
+  BOSS_LIGHT.color.setHex(TH.id === 'space' ? 0xb48cff : 0xff7a2a); Music.mode('boss');
 }
 function removeObj(o) { scene.remove(o.g); disposeTree(o.g); }
 function clearDynamic() {
   [...G.fires, ...G.embers, ...G.items, ...G.leavers, ...G.shots].forEach(removeObj); G.pets.forEach(p => { removeObj(p); p.label.remove(); });
   if (G.boss) removeObj(G.boss);
+  if (EV) { EV.movers.forEach(m => m.g.parent && removeObj(m)); EV.movers = []; }
   Object.assign(G, { fires: [], pets: [], embers: [], items: [], leavers: [], shots: [], boss: null, queue: 0 }); rainCloud.visible = false; BOSS_LIGHT.intensity = 0;
   pops.forEach(p => p.el.remove()); pops.length = 0; $('bossbar').hidden = true;
   [water, bits, sparks, steamP, smoke].forEach(p => p.clear());
@@ -1403,7 +1671,7 @@ function startTheme(th) { TH = th; G.run = { score: 0, saved: 0, out: 0, crits: 
 function startLevel(i) {
   clearDynamic(); G.lvl = i; buildLevel(TH, i); buildRig();
   Object.assign(G, { scene: 'play', mode: 'drive', u: 0, stop: 0, wait: 2, tank: 1, empty: false, superT: 0, rainT: 0, saved: 0, out: 0, lvStart: G.score, combo: 0, comboT: 0, hp: MAXHP, dizzy: 0, crits: 0, holdF: null, hornT: 0 });
-  setHearts(); $('left').hidden = true;
+  setHearts(); $('left').hidden = true; Music.play(TH.id, 'play');
   projCols = TH.proj.cols.map(C);
   G.look.copy(frameAt(.05).p).setY(2.4);
   $('prog').innerHTML = STOPS.map(() => '<i></i>').join('') + '<i class="boss"></i>';
@@ -1413,7 +1681,7 @@ function startLevel(i) {
 }
 function goMenu() {
   clearDynamic(); G.scene = 'menu'; G.u = .02; setSpray(false); inp.down = inp.key = false;
-  $('menu').hidden = false; $('results').hidden = $('hud').hidden = $('cross').hidden = true;
+  $('menu').hidden = false; $('results').hidden = $('hud').hidden = $('cross').hidden = true; Music.mode('menu');
 }
 function levelDone() {
   G.scene = 'results'; setSpray(false); inp.down = inp.key = false; sndFanfare();
@@ -1443,11 +1711,13 @@ cv.addEventListener('pointermove', e => { inp.x = e.clientX; inp.y = e.clientY; 
 ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, () => { inp.down = false; }));
 addEventListener('keydown', e => { if (e.code === 'Space' && G.scene === 'play') { e.preventDefault(); initAudio(); inp.key = true; } if (e.code === 'Escape' && G.scene === 'play') goMenu(); });
 addEventListener('keyup', e => { if (e.code === 'Space') inp.key = false; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { inp.down = inp.key = false; setSpray(false); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { inp.down = inp.key = false; setSpray(false); if (AC) AC.suspend(); } else if (AC) AC.resume(); });
 ['gesturestart', 'contextmenu'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
 $('cards').addEventListener('click', e => { const b = e.target.closest('.tcard'); if (b) { initAudio(); sndPop(); startTheme(THEMES[+b.dataset.i]); } });
 $('next').onclick = () => { initAudio(); if (G.final) startTheme(TH); else if (G.lvl + 1 < TH.levels.length) startLevel(G.lvl + 1); else showFinal(); };
 $('toMenu').onclick = goMenu; $('menuBtn').onclick = goMenu;
+const syncMusicBtn = () => { $('musicBtn').classList.toggle('off', !Music.on); $('musicBtn').setAttribute('aria-pressed', Music.on); };
+$('musicBtn').onclick = e => { e.stopPropagation(); initAudio(); Music.toggle(); syncMusicBtn(); }; syncMusicBtn();
 
 // ===== Aim =====
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), aim = V(), tmp = V();
@@ -1463,7 +1733,8 @@ function aimAt(full) {
   if (G.boss && G.boss.enter > .6) { const [c, r] = targetCenter(G.boss, true); test(G.boss, c, r + sup); }
   for (const e of G.embers) test(e, e.g.position, 1.3 + sup);
   for (const it of G.items) test(it, it.g.position, 1.5);
-  if (G.mode === 'event' && EV.hp > 0) test(EV, EV.c, EV.r + sup);
+  if (G.mode === 'event' && EV.kind === 'cool' && EV.hp > 0) test(EV, EV.c, EV.r + sup);
+  if (G.mode === 'event') for (const m of EV.movers) if (!m.done) test(m, m.g.position, m.r + sup);
   if (best && best.hp !== undefined && !best.shot && (best === G.boss || G.fires.includes(best))) {   // head shot?
     const [h, r] = headOf(best, best === G.boss); tmp.copy(h).sub(o); const tp = tmp.dot(d);
     if (tp > 0 && tmp.lengthSq() - tp * tp < r * r) aimCrit = true;
@@ -1677,7 +1948,7 @@ function play(dt) {
       G.boss = null; BOSS_LIGHT.intensity = 0; $('bossbar').hidden = true;
       G.embers.forEach(removeObj); G.embers = []; G.items.forEach(removeObj); G.items = [];
       G.fires.forEach(f => f.hp = 0);
-      G.pets.forEach(releaseCrit); G.mode = 'clear'; G.clearT = 0; banner('Level clear!', TH.bossWin, 2.6);
+      G.pets.forEach(releaseCrit); G.mode = 'clear'; G.clearT = 0; Music.mode('off'); banner('Level clear!', TH.bossWin, 2.6);
     }
   }
   for (const e of G.embers) {
