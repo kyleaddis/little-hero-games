@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Little Heroes · Art lab</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#9fd8f5;color:#2a1240;font:600 14px/1.35 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
+#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.bar{position:fixed;left:0;right:0;top:0;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;pointer-events:none}
+.bar>*{pointer-events:auto}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:#fffc;border-radius:14px;padding:4px}
+button{font:inherit;color:inherit;border:0;background:none;border-radius:10px;padding:8px 12px;min-height:36px;cursor:pointer}
+button[aria-pressed=true]{background:#2a1240;color:#fff}button:focus-visible{outline:3px solid #2a1240;outline-offset:2px}
+.lbl{position:fixed;bottom:22px;transform:translateX(-50%);text-align:center;background:#fffd;border-radius:14px;padding:8px 14px;white-space:nowrap}
+.lbl b{display:block;font-size:17px}[hidden]{display:none!important}
+@media(max-width:640px){.lbl{font-size:12px;padding:6px 9px}button{padding:7px 9px}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="Characters before and after the Blender redesign, side by side."></canvas>
+<div class="bar">
+  <div class="seg" id="who" role="group" aria-label="Character"></div>
+  <div class="seg" id="act" role="group" aria-label="Animation"></div>
+</div>
+<div class="lbl" id="l0"><b>Before</b><span></span></div>
+<div class="lbl" id="l1"><b>Blender</b><span></span></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => v < a ? a : v > b ? b : v, pick = a => a[Math.floor(Math.random() * a.length)];
+const TAU = Math.PI * 2, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), C = h => new THREE.Color(h);
+const R = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true }); R.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, .1, 200); scene.background = C(0x9fd8f5);
+scene.add(new THREE.HemisphereLight(0xffffff, 0xc9b58a, .62)); const sun = new THREE.DirectionalLight(0xfff0d8, .78); sun.position.set(-5, 11, 8); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 10, bottom: -6 }); scene.add(sun);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x9bdc7a })); ground.receiveShadow = true; scene.add(ground);
+/*OLD*/
+/*MODELS*/
+/*RUNTIME*/
+/*CAST*/
+let WHO = Object.keys(CAST)[0], ACT = 'idle', shown = [], W = 1, H = 1, spin = 0, drag = null, auto = true, T = 0;
+const buttons = (id, list, get, set) => { $(id).innerHTML = ''; for (const [v, label] of list) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', v === get()); b.onclick = () => { set(v); [...$(id).children].forEach(x => x.setAttribute('aria-pressed', x === b)); }; $(id).append(b); } };
+function count(g) { let c = 0, t = 0; g.traverse(o => { if (o.isMesh || o.isSprite) { c++; if (o.isMesh) t += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } }); return `${c} pieces · ${(t / 1000).toFixed(1)}k triangles`; }
+function build() {
+  shown.forEach(s => { scene.remove(s.g); disposeTree(s.g); }); shown = [];
+  const c = CAST[WHO], add = (g, x, old) => { scene.add(g); g.position.set(x, 0, 0); g.scale.setScalar(c.size); shown.push({ g, old, x }); };
+  const multi = c.variants; $('l0').hidden = $('l1').hidden = !!multi;
+  if (multi) multi.forEach((f, i) => add(f(), (i - (multi.length - 1) / 2) * c.gap));
+  else { add(c.old(), -c.gap / 2, true); add(c.make(), c.gap / 2); $('l0').lastChild.textContent = count(shown[0].g); $('l1').lastChild.textContent = count(shown[1].g); }
+  const clips = Object.keys(shown[shown.length - 1].g.userData.rig.m.clips); if (!clips.includes(ACT)) ACT = 'idle';
+  buttons('act', clips.map(k => [k, k[0].toUpperCase() + k.slice(1)]), () => ACT, v => { ACT = v; });
+  layout();
+}
+function layout() {
+  W = innerWidth; H = innerHeight; R.setSize(W, H); cam.aspect = W / H; const c = CAST[WHO], w = (c.variants ? c.variants.length : 2) * c.gap + .6, h = c.h * c.size;
+  cam.position.set(0, h * .62 + 1.2, 1); cam.fov = 30; const d = Math.max(w / 2 / Math.tan(Math.PI / 12) / cam.aspect, h * .95 / Math.tan(Math.PI / 12)); cam.position.z = d; cam.lookAt(0, h * .5, 0); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  const sx = x => (V(x, 0, 0).project(cam).x + 1) / 2 * W; $('l0').style.left = sx(-c.gap / 2) + 'px'; $('l1').style.left = sx(c.gap / 2) + 'px';
+}
+function tick(dt) {
+  T += dt; if (auto) spin = Math.sin(T * .5) * .75;
+  for (const s of shown) { if (s.old) CAST[WHO].oldAnim(s.g, T, ACT); else playRig(s.g, ACT === 'hit' && T % 1.6 > .5 ? 'idle' : ACT, T); s.g.scale.setScalar(CAST[WHO].size); s.g.rotation.y = spin; }
+  R.render(scene, cam);
+}
+buttons('who', Object.keys(CAST).map(k => [k, CAST[k].label]), () => WHO, v => { WHO = v; build(); });
+$('gl').addEventListener('pointerdown', e => { drag = e.clientX; auto = false; $('gl').setPointerCapture(e.pointerId); });
+$('gl').addEventListener('pointermove', e => { if (drag !== null) { spin += (e.clientX - drag) * .01; drag = e.clientX; } });
+['pointerup', 'pointercancel'].forEach(n => $('gl').addEventListener(n, () => { drag = null; }));
+addEventListener('resize', layout); build();
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { auto = false; spin = .4; }
+let last = performance.now(); (function frame(now) { tick(Math.min(.05, Math.max(0, (now - last) / 1000 || 0))); last = now; requestAnimationFrame(frame); })(last);
+</script>
+</body>
+</html>
